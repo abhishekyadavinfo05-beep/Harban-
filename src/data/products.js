@@ -327,7 +327,7 @@ export const categories = [
 ]
 
 export const marqueeStats = [
-  ['2,00,000+', 'Happy Customers'],
+  ['500+', 'Happy Customers'],
   ['4.7 / 5', 'Average Rating'],
   ['90-min', 'Avg. Battery Life'],
   ['1 Year', 'Doorstep Warranty'],

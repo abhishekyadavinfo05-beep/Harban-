@@ -153,8 +153,105 @@
       );
   }
 
+  .harban-studio-hero {
+    background:
+      radial-gradient(50% 72% at 72% 46%, rgba(231, 234, 240, 0.55) 0%, rgba(241, 243, 248, 0.3) 56%, transparent 82%),
+      linear-gradient(120deg, #f6f7fa 0%, #f3f4f8 55%, #edeff4 100%);
+  }
+
+  .harban-hero-img-in {
+    animation: harban-hero-zoom 0.95s cubic-bezier(0.16, 1, 0.3, 1) 1 both;
+  }
+
+  .harban-hero-up-1 {
+    animation: harban-hero-rise 0.72s cubic-bezier(0.16, 1, 0.3, 1) 80ms 1 both;
+  }
+
+  .harban-hero-up-2 {
+    animation: harban-hero-rise 0.76s cubic-bezier(0.16, 1, 0.3, 1) 170ms 1 both;
+  }
+
+  .harban-hero-up-3 {
+    animation: harban-hero-rise 0.72s cubic-bezier(0.16, 1, 0.3, 1) 260ms 1 both;
+  }
+
+  .harban-hero-up-4 {
+    animation: harban-hero-rise 0.7s cubic-bezier(0.16, 1, 0.3, 1) 350ms 1 both;
+  }
+
+  .harban-slide-next {
+    animation: harban-slide-from-right 0.42s cubic-bezier(0.16, 1, 0.3, 1) 1 both;
+  }
+
+  .harban-slide-prev {
+    animation: harban-slide-from-left 0.42s cubic-bezier(0.16, 1, 0.3, 1) 1 both;
+  }
+
+  .harban-copy-swap {
+    animation: harban-hero-rise 0.36s cubic-bezier(0.16, 1, 0.3, 1) 1 both;
+  }
+
   .text-balance {
     text-wrap: balance;
+  }
+}
+
+@keyframes harban-hero-zoom {
+  from {
+    opacity: 0.72;
+    transform: scale(1.045);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes harban-hero-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 18px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes harban-slide-from-right {
+  from {
+    opacity: 0;
+    transform: translate3d(44px, 0, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes harban-slide-from-left {
+  from {
+    opacity: 0;
+    transform: translate3d(-44px, 0, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .harban-hero-img-in,
+  .harban-hero-up-1,
+  .harban-hero-up-2,
+  .harban-hero-up-3,
+  .harban-hero-up-4,
+  .harban-slide-next,
+  .harban-slide-prev,
+  .harban-copy-swap {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
   }
 }
 
