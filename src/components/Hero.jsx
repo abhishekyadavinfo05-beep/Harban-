@@ -118,7 +118,7 @@ export default function Hero() {
     const timer = window.setTimeout(() => {
       setDirection('next')
       setIndex((prev) => (prev + 1) % HERO_SLIDES.length)
-    }, 3000)
+    }, 4000)
     return () => window.clearTimeout(timer)
   }, [index, isDragging])
 
@@ -266,7 +266,7 @@ export default function Hero() {
                   stepSlide(-1)
                 }}
                 aria-label="Previous trimmer"
-                className="hidden md:grid absolute left-0 sm:left-1 top-[46%] -translate-y-1/2 z-30 place-items-center w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white/85 hover:bg-white text-[#0B1220] border border-[#CBD5E1]/90 shadow-sm transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0052FF]"
+                className="hidden md:grid absolute left-0 sm:left-1 top-[46%] -translate-y-1/2 z-30 place-items-center w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white/85 hover:bg-white text-[#0B1220] border border-[#CBD5E1]/90 shadow-sm transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D5CAD]"
               >
                 <ChevronLeft size={19} />
               </button>
@@ -278,7 +278,7 @@ export default function Hero() {
                   stepSlide(1)
                 }}
                 aria-label="Next trimmer"
-                className="hidden md:grid absolute right-0 sm:right-1 top-[46%] -translate-y-1/2 z-30 place-items-center w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white/85 hover:bg-white text-[#0B1220] border border-[#CBD5E1]/90 shadow-sm transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0052FF]"
+                className="hidden md:grid absolute right-0 sm:right-1 top-[46%] -translate-y-1/2 z-30 place-items-center w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white/85 hover:bg-white text-[#0B1220] border border-[#CBD5E1]/90 shadow-sm transition cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D5CAD]"
               >
                 <ChevronRight size={19} />
               </button>
@@ -295,7 +295,7 @@ export default function Hero() {
                   type="button"
                   onClick={handleTrimmerClick}
                   aria-label={`View ${slide.prefix} ${slide.accent}`}
-                  className="group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0052FF] rounded-2xl"
+                  className="group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D5CAD] rounded-2xl"
                 >
                   <img
                     key={slide.id}
@@ -325,7 +325,7 @@ export default function Hero() {
                   onClick={() => goToSlide(i)}
                   className={`h-1.5 rounded-full transition-all duration-200 cursor-pointer ${
                     i === index
-                      ? 'w-5 bg-[#0052FF]'
+                      ? 'w-5 bg-[#1D5CAD]'
                       : 'w-1.5 bg-[#0B1220]/20 hover:bg-[#0B1220]/45'
                   }`}
                 />
@@ -341,7 +341,7 @@ export default function Hero() {
               >
                 <span
                   aria-hidden="true"
-                  className="inline-block w-3 h-3 rounded-full bg-[#0052FF] shrink-0"
+                  className="inline-block w-3 h-3 rounded-full bg-[#1D5CAD] shrink-0"
                 />
                 <span>{slide.kicker}</span>
               </p>
@@ -358,7 +358,7 @@ export default function Hero() {
                       viewBox="0 0 240 14"
                       preserveAspectRatio="none"
                       aria-hidden="true"
-                      className="absolute left-0 right-0 -bottom-1 sm:-bottom-1.5 w-full h-[8px] sm:h-[10px] text-[#0052FF]"
+                      className="absolute left-0 right-0 -bottom-1 sm:-bottom-1.5 w-full h-[8px] sm:h-[10px] text-[#1D5CAD]"
                     >
                       <path
                         d="M 2 8 Q 115 3 238 7"
@@ -384,7 +384,7 @@ export default function Hero() {
               <button
                 type="button"
                 onClick={() => go(slide.target)}
-                className="inline-flex items-center justify-center gap-2.5 min-h-[44px] sm:min-h-[48px] rounded-xl bg-[#0F1E31] hover:bg-[#0052FF] active:scale-[0.98] text-white font-display font-bold text-[15px] sm:text-[17px] px-7 sm:px-9 py-2.5 sm:py-3 shadow-[0_10px_24px_-6px_rgba(12,27,46,0.28)] transition-all duration-200 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#0052FF]"
+                className="inline-flex items-center justify-center gap-2.5 min-h-[44px] sm:min-h-[48px] rounded-xl bg-[#1D5CAD] hover:bg-[#16467E] active:scale-[0.98] text-white font-display font-bold text-[15px] sm:text-[17px] px-7 sm:px-9 py-2.5 sm:py-3 shadow-[0_10px_24px_-6px_rgba(29,92,173,0.45)] transition-all duration-200 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#1D5CAD]"
               >
                 <ShoppingCart size={18} className="shrink-0" />
                 <span>Shop</span>
@@ -393,7 +393,7 @@ export default function Hero() {
               <button
                 type="button"
                 onClick={() => go('all')}
-                className="inline-flex items-center justify-center min-h-[44px] sm:min-h-[48px] rounded-xl bg-white/80 hover:bg-white border border-[#CBD5E1] hover:border-[#0F1E31] text-[#0B1220] font-display font-bold text-[14px] sm:text-[16px] px-5 sm:px-6 py-2.5 sm:py-3 transition-colors duration-200 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0052FF]"
+                className="inline-flex items-center justify-center min-h-[44px] sm:min-h-[48px] rounded-xl bg-white/80 hover:bg-white border border-[#CBD5E1] hover:border-[#0F1E31] text-[#0B1220] font-display font-bold text-[14px] sm:text-[16px] px-5 sm:px-6 py-2.5 sm:py-3 transition-colors duration-200 cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#1D5CAD]"
               >
                 See All Products
               </button>
@@ -412,7 +412,7 @@ export default function Hero() {
             >
               <CheckCircle2
                 strokeWidth={2.2}
-                className="w-3.5 h-3.5 sm:w-[18px] sm:h-[18px] text-[#0052FF] shrink-0"
+                className="w-3.5 h-3.5 sm:w-[18px] sm:h-[18px] text-[#1D5CAD] shrink-0"
               />
               <span className="whitespace-nowrap">{label}</span>
             </div>

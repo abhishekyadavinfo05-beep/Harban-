@@ -9,6 +9,7 @@ import {
 import Img from './Img'
 import { SectionHead } from './ui'
 import { useShop } from '../store/shop'
+import bannerModernMen from '../assets/images/banner_modern_men_1796112921468.jpg'
 
 /* --------------------------------------------------------- trust strip */
 
@@ -106,12 +107,12 @@ export function Banners() {
 
   const items = [
     {
-      image: '/images/banner-modern.jpg',
+      image: bannerModernMen,
       kicker: 'BUILT FOR',
       title: 'MODERN MEN',
       sub: ['Premium Performance', 'At Your Fingertips'],
       cta: 'Explore Now',
-      shade: 'from-black/85 via-black/40 to-transparent',
+      shade: 'from-[#0C1B2E]/80 via-[#0C1B2E]/25 to-transparent',
     },
     {
       image: '/images/banner-style.jpg',
