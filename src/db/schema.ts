@@ -62,7 +62,7 @@ export const products = pgTable('products', {
   tagline: text('tagline').notNull(),
   price: integer('price').notNull(),
   mrp: integer('mrp').notNull(),
-  rating: real('rating').notNull().default(4.7),
+  rating: real('rating').notNull().default(0),
   reviewsCount: integer('reviews_count').notNull().default(0),
   image: text('image').notNull(),
   images: jsonb('images').$type<string[]>().notNull().default([]),

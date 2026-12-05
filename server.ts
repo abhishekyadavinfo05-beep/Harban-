@@ -24,16 +24,19 @@ dotenv.config({ path: '.env.local' })
 dotenv.config()
 import {
   addContactMessage,
+  addCustomerReviewInDb,
   addNewsletterSubscriber,
   cancelCustomerOrder,
   createOrderInDb,
   deleteCategoryFromDb,
   deleteDiscountFromDb,
+  deleteOrderAdminInDb,
   deleteProductFromDb,
   getAllOrdersForAdmin,
   getOrderByCode,
   getOrdersForCustomer,
   getRecentActivityForAdmin,
+  getReviewsFromDb,
   getStoreSettingsConfig,
   getStorefrontData,
   logCartEventInDb,
@@ -72,6 +75,16 @@ import {
   syncNewsletterToSupabase,
   uploadProductImageToSupabaseStorage,
 } from './src/lib/supabase.ts'
+import {
+  cancelIthinkShipmentAwb,
+  checkIthinkRates,
+  createIthinkShipmentForOrder,
+  fetchIthinkLabelUrl,
+  fetchIthinkWarehouses,
+  getIthinkStatusSummary,
+  saveIthinkCredentialsToDb,
+  trackIthinkAwb,
+} from './src/lib/ithink.ts'
 import {
   type AuthRequest,
   clearSessionCookie,
@@ -910,9 +923,67 @@ async function startServer() {
     }
   })
 
+  /* ------------------------------------------------------ customer reviews */
+  app.get('/api/reviews', async (req, res) => {
+    try {
+      res.setHeader('Cache-Control', 'no-store')
+      const productId =
+        typeof req.query?.productId === 'string' ? req.query.productId : null
+      const list = await getReviewsFromDb(productId)
+      res.json({ reviews: list })
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'Failed to load reviews.' })
+    }
+  })
+
+  app.post('/api/reviews', optionalAuth, async (req: AuthRequest, res) => {
+    try {
+      const dbUser = await resolveDbUser(req)
+      const body = req.body || {}
+      const authorName = String(body.name || body.authorName || dbUser?.name || '').trim()
+      const city = String(body.city || '').trim()
+      const quote = String(body.comment || body.quote || '').trim()
+      const rating = Number(body.rating)
+      const productId = body.productId ? String(body.productId).trim() : null
+      const productName = body.productName ? String(body.productName).trim() : null
+
+      if (authorName.length < 2) {
+        return res
+          .status(400)
+          .json({ error: 'Please enter your name (at least 2 characters).' })
+      }
+      if (!Number.isFinite(rating) || rating < 1 || rating > 5) {
+        return res.status(400).json({ error: 'Please select a rating from 1 to 5 stars.' })
+      }
+      if (quote.length < 5) {
+        return res
+          .status(400)
+          .json({ error: 'Please write your review (at least 5 characters).' })
+      }
+
+      const saved = await addCustomerReviewInDb({
+        productId,
+        productName,
+        authorName,
+        city,
+        rating,
+        quote,
+      })
+
+      res.status(201).json(saved)
+    } catch (error: any) {
+      const msg = error?.message || 'Unable to submit review.'
+      const isValidation = msg.includes('Please')
+      res.status(isValidation ? 400 : 500).json({ error: msg })
+    }
+  })
+
   app.get('/api/integrations/status', async (_req, res) => {
     try {
-      const [supabaseHealth] = await Promise.all([getSupabaseHealth()])
+      const [supabaseHealth, ithinkStatus] = await Promise.all([
+        getSupabaseHealth(),
+        getIthinkStatusSummary(),
+      ])
       const rzp = getRazorpayConfig()
       res.json({
         supabase: supabaseHealth,
@@ -920,6 +991,10 @@ async function startServer() {
           enabled: rzp.enabled,
           mode: rzp.mode,
           configured: rzp.hasCredentials,
+        },
+        ithink: {
+          configured: ithinkStatus.configured,
+          environment: ithinkStatus.envMode,
         },
       })
     } catch (error: any) {
@@ -935,14 +1010,21 @@ async function startServer() {
     async (_req, res) => {
       try {
         res.setHeader('Cache-Control', 'no-store')
-        const [catalog, allOrders, customers, activity, supabaseHealth] =
-          await Promise.all([
-            getStorefrontData(true),
-            getAllOrdersForAdmin(),
-            listUsersForAdmin(),
-            getRecentActivityForAdmin(),
-            getSupabaseHealth(),
-          ])
+        const [
+          catalog,
+          allOrders,
+          customers,
+          activity,
+          supabaseHealth,
+          ithinkStatus,
+        ] = await Promise.all([
+          getStorefrontData(true),
+          getAllOrdersForAdmin(),
+          listUsersForAdmin(),
+          getRecentActivityForAdmin(),
+          getSupabaseHealth(),
+          getIthinkStatusSummary(),
+        ])
         const rzp = getRazorpayConfig()
         res.json({
           products: catalog.products,
@@ -966,6 +1048,7 @@ async function startServer() {
               mode: rzp.mode,
               configured: rzp.hasCredentials,
             },
+            ithink: ithinkStatus,
           },
         })
       } catch (error: any) {
@@ -1426,6 +1509,356 @@ async function startServer() {
           msg.includes('Invalid order status') ||
           msg.includes('cancellation reason')
         res.status(isValidation ? 400 : 500).json({ error: msg })
+      }
+    },
+  )
+
+  app.delete(
+    '/api/admin/orders/:code',
+    requireAuth,
+    requireAdmin,
+    async (req: AuthRequest, res) => {
+      try {
+        const cleanCode = String(req.params.code || '')
+          .trim()
+          .replace(/^#+/, '')
+          .toUpperCase()
+        if (!cleanCode) {
+          return res.status(400).json({ error: 'Order code is required.' })
+        }
+        const removed = await deleteOrderAdminInDb(cleanCode, req.authUser?.email)
+        if (!removed) {
+          return res.status(404).json({ error: 'Order not found.' })
+        }
+        res.json({ ok: true, orderCode: removed.orderCode })
+      } catch (error: any) {
+        res.status(500).json({ error: error?.message || 'Failed to delete order.' })
+      }
+    },
+  )
+
+  /* ------------------------------------ iThink Logistics Admin API Routes */
+  app.post(
+    '/api/admin/integrations/ithink/credentials',
+    requireAuth,
+    requireAdmin,
+    async (req, res) => {
+      try {
+        const accessToken = String(req.body?.accessToken || '').trim()
+        const secretKey = String(req.body?.secretKey || '').trim()
+        const clear = req.body?.clear === true
+        if (!clear && (!accessToken || !secretKey)) {
+          return res.status(400).json({
+            error: 'Both iThink Access Token and Secret Key are required.',
+          })
+        }
+        const status = await saveIthinkCredentialsToDb(
+          clear ? '' : accessToken,
+          clear ? '' : secretKey,
+        )
+        res.json({ ok: true, ithink: status })
+      } catch (error: any) {
+        res
+          .status(500)
+          .json({ error: error?.message || 'Failed to save iThink credentials.' })
+      }
+    },
+  )
+
+  app.post(
+    '/api/admin/integrations/ithink/test',
+    requireAuth,
+    requireAdmin,
+    async (req, res) => {
+      try {
+        const cfg = await getStoreSettingsConfig()
+        const env =
+          req.body?.environment === 'staging'
+            ? 'staging'
+            : req.body?.environment === 'production'
+              ? 'production'
+              : cfg.shipping.ithink.environment
+        const warehouses = await fetchIthinkWarehouses(env)
+        const ithinkStatus = await getIthinkStatusSummary()
+        res.json({
+          ok: true,
+          ithink: ithinkStatus,
+          warehouses,
+          message:
+            warehouses.length > 0
+              ? `Connected to iThink Logistics · ${warehouses.length} pickup warehouse(s) found`
+              : 'Connected to iThink Logistics successfully (add a pickup warehouse inside your iThink dashboard).',
+        })
+      } catch (error: any) {
+        res
+          .status(400)
+          .json({ error: error?.message || 'iThink Logistics connection check failed.' })
+      }
+    },
+  )
+
+  app.post(
+    '/api/admin/orders/:code/ithink/rates',
+    requireAuth,
+    requireAdmin,
+    async (req, res) => {
+      try {
+        const [order, cfg] = await Promise.all([
+          getOrderByCode(req.params.code),
+          getStoreSettingsConfig(),
+        ])
+        if (!order) {
+          return res.status(404).json({ error: 'Order not found.' })
+        }
+        const toPin = String(order.shippingAddress?.pincode || '').trim()
+        const fromPin = String(
+          req.body?.fromPincode || cfg.storeInfo.pincode || '400104',
+        ).trim()
+        const isPaid = String(order.paymentStatus || '').toLowerCase() === 'paid'
+        const isCod =
+          !isPaid &&
+          (String(order.paymentMethod || '').toLowerCase().includes('cod') ||
+            String(order.paymentMethod || '').toLowerCase().includes('cash') ||
+            String(order.paymentStatus || '').toLowerCase() === 'pending')
+
+        const rates = await checkIthinkRates({
+          fromPincode: fromPin,
+          toPincode: toPin,
+          paymentMethod: isCod ? 'COD' : 'Prepaid',
+          productMrp: Math.max(1, Number(order.total) || 999),
+          weightKg:
+            (Number(req.body?.weightGrams) || cfg.shipping.ithink.defaultWeightGrams || 450) /
+            1000,
+          lengthCm: cfg.shipping.ithink.defaultLengthCm,
+          widthCm: cfg.shipping.ithink.defaultWidthCm,
+          heightCm: cfg.shipping.ithink.defaultHeightCm,
+          environment: cfg.shipping.ithink.environment,
+        })
+        res.json({ ok: true, rates, fromPincode: fromPin, toPincode: toPin })
+      } catch (error: any) {
+        res
+          .status(400)
+          .json({ error: error?.message || 'Failed to fetch iThink courier rates.' })
+      }
+    },
+  )
+
+  app.post(
+    '/api/admin/orders/:code/ithink/dispatch',
+    requireAuth,
+    requireAdmin,
+    async (req: AuthRequest, res) => {
+      try {
+        const [order, cfg] = await Promise.all([
+          getOrderByCode(req.params.code),
+          getStoreSettingsConfig(),
+        ])
+        if (!order) {
+          return res.status(404).json({ error: 'Order not found.' })
+        }
+        if (order.cancelled) {
+          return res
+            .status(400)
+            .json({ error: 'Cannot dispatch a cancelled order.' })
+        }
+
+        const isPaid = String(order.paymentStatus || '').toLowerCase() === 'paid'
+        const isCod =
+          !isPaid &&
+          (String(order.paymentMethod || '').toLowerCase().includes('cod') ||
+            String(order.paymentMethod || '').toLowerCase().includes('cash') ||
+            String(order.paymentStatus || '').toLowerCase() === 'pending')
+
+        if (
+          isCod &&
+          cfg.shipping.ithink.requireCodVerifyBeforeDispatch &&
+          req.body?.codVerified !== true
+        ) {
+          return res.status(400).json({
+            error:
+              'Please confirm customer phone/WhatsApp verification before dispatching this COD order (Anti-RTO guard).',
+          })
+        }
+
+        const booked = await createIthinkShipmentForOrder({
+          order,
+          ithinkCfg: cfg.shipping.ithink,
+          storeInfo: {
+            storeName: cfg.storeName,
+            supportPhone: cfg.supportPhone,
+            supportEmail: cfg.supportEmail,
+            ...cfg.storeInfo,
+          },
+          logisticsOverride:
+            typeof req.body?.logistics === 'string' ? req.body.logistics : undefined,
+          shippingModeOverride:
+            req.body?.shippingMode === 'air'
+              ? 'air'
+              : req.body?.shippingMode === 'surface'
+                ? 'surface'
+                : undefined,
+          weightGramsOverride: req.body?.weightGrams
+            ? Number(req.body.weightGrams)
+            : undefined,
+          warehouseIdOverride:
+            typeof req.body?.warehouseId === 'string'
+              ? req.body.warehouseId
+              : undefined,
+        })
+
+        let updatedOrder = order
+        const currentWorkflow = String(order.orderStatus || '').toLowerCase()
+        if (currentWorkflow === 'pending') {
+          const step1 = await updateOrderAdminInDb(
+            order.id,
+            { orderStatus: 'confirmed' },
+            req.authUser?.email,
+          )
+          if (step1) updatedOrder = step1
+        }
+        const finalUpdated = await updateOrderAdminInDb(
+          order.id,
+          {
+            orderStatus:
+              String(updatedOrder.orderStatus || '').toLowerCase() === 'delivered'
+                ? 'delivered'
+                : 'shipped',
+            courierPartner: booked.courierPartner,
+            trackingNumber: booked.waybill,
+            trackingUrl: booked.trackingUrl,
+            internalNotes: isCod && req.body?.codVerified === true
+              ? `${order.internalNotes ? `${order.internalNotes}\n` : ''}COD verified & booked via iThink Logistics (AWB ${booked.waybill})`.trim()
+              : order.internalNotes,
+          },
+          req.authUser?.email,
+        )
+
+        res.json({
+          ok: true,
+          order: finalUpdated || updatedOrder,
+          shipment: booked,
+        })
+      } catch (error: any) {
+        res
+          .status(400)
+          .json({ error: error?.message || 'Failed to dispatch order to iThink Logistics.' })
+      }
+    },
+  )
+
+  app.post(
+    '/api/admin/orders/:code/ithink/sync',
+    requireAuth,
+    requireAdmin,
+    async (req: AuthRequest, res) => {
+      try {
+        const [order, cfg] = await Promise.all([
+          getOrderByCode(req.params.code),
+          getStoreSettingsConfig(),
+        ])
+        if (!order) {
+          return res.status(404).json({ error: 'Order not found.' })
+        }
+        const awb = String(req.body?.awb || order.trackingNumber || '').trim()
+        if (!awb) {
+          return res
+            .status(400)
+            .json({ error: 'No AWB number recorded on this order yet.' })
+        }
+        const track = await trackIthinkAwb(awb, cfg.shipping.ithink.environment)
+
+        let updatedOrder = order
+        const cur = String(order.orderStatus || '').toLowerCase()
+        const target = track.suggestedOrderStatus
+        if (
+          target &&
+          cur !== 'delivered' &&
+          cur !== 'cancelled' &&
+          cur !== target
+        ) {
+          if (cur === 'pending' && target !== 'cancelled') {
+            await updateOrderAdminInDb(
+              order.id,
+              { orderStatus: 'confirmed' },
+              req.authUser?.email,
+            )
+          }
+          const synced = await updateOrderAdminInDb(
+            order.id,
+            { orderStatus: target },
+            req.authUser?.email,
+          )
+          if (synced) updatedOrder = synced
+        }
+
+        res.json({ ok: true, tracking: track, order: updatedOrder })
+      } catch (error: any) {
+        res
+          .status(400)
+          .json({ error: error?.message || 'Failed to sync iThink tracking.' })
+      }
+    },
+  )
+
+  app.post(
+    '/api/admin/orders/:code/ithink/label',
+    requireAuth,
+    requireAdmin,
+    async (req, res) => {
+      try {
+        const [order, cfg] = await Promise.all([
+          getOrderByCode(req.params.code),
+          getStoreSettingsConfig(),
+        ])
+        if (!order) {
+          return res.status(404).json({ error: 'Order not found.' })
+        }
+        const awb = String(req.body?.awb || order.trackingNumber || '').trim()
+        const { labelUrl } = await fetchIthinkLabelUrl(
+          awb,
+          cfg.shipping.ithink.environment,
+        )
+        res.json({ ok: true, labelUrl })
+      } catch (error: any) {
+        res
+          .status(400)
+          .json({ error: error?.message || 'Failed to fetch iThink shipping label.' })
+      }
+    },
+  )
+
+  app.post(
+    '/api/admin/orders/:code/ithink/cancel-shipment',
+    requireAuth,
+    requireAdmin,
+    async (req: AuthRequest, res) => {
+      try {
+        const [order, cfg] = await Promise.all([
+          getOrderByCode(req.params.code),
+          getStoreSettingsConfig(),
+        ])
+        if (!order) {
+          return res.status(404).json({ error: 'Order not found.' })
+        }
+        const awb = String(req.body?.awb || order.trackingNumber || '').trim()
+        const result = await cancelIthinkShipmentAwb(
+          awb,
+          cfg.shipping.ithink.environment,
+        )
+        const updatedOrder = await updateOrderAdminInDb(
+          order.id,
+          {
+            trackingNumber: '',
+            trackingUrl: '',
+            internalNotes: `${order.internalNotes ? `${order.internalNotes}\n` : ''}iThink AWB ${awb} cancelled (${new Date().toLocaleDateString('en-IN')})`.trim(),
+          },
+          req.authUser?.email,
+        )
+        res.json({ ok: true, message: result.message, order: updatedOrder })
+      } catch (error: any) {
+        res
+          .status(400)
+          .json({ error: error?.message || 'Failed to cancel iThink shipment.' })
       }
     },
   )

@@ -23,7 +23,11 @@ import {
   UserCheck,
   Users,
 } from 'lucide-react'
-import { DEFAULT_COURIER_NAMES, DEFAULT_STORE_SETTINGS } from '../../lib/storeSettings'
+import {
+  DEFAULT_COURIER_NAMES,
+  DEFAULT_ITHINK_CONFIG,
+  DEFAULT_STORE_SETTINGS,
+} from '../../lib/storeSettings'
 
 const OWNER_EMAILS = ['abhishekyadavinfo05@gmail.com', 'harban.official@gmail.com']
 
@@ -1087,6 +1091,8 @@ export function AdminSettingsSection({
   onSyncSupabase,
   syncingSupabase = false,
   onSaveSettings,
+  onSaveIthinkCredentials,
+  onTestIthinkConnection,
   onUpdateUserRole,
   onCreateUser,
   onDeleteUser,
@@ -1096,6 +1102,7 @@ export function AdminSettingsSection({
   const s = overview.settings || DEFAULT_STORE_SETTINGS
   const sb = overview.integrations?.supabase || {}
   const rzp = overview.integrations?.razorpay || {}
+  const ithinkInfo = overview.integrations?.ithink || {}
 
   const [localTab, setLocalTab] = useState(activeTabProp || 'general')
   const validTab = SETTING_TABS.some((t) => t.id === activeTabProp)
@@ -1158,6 +1165,17 @@ export function AdminSettingsSection({
   const [couriers, setCouriers] = useState(() =>
     normalizeCouriersState(s.shipping?.couriers),
   )
+  const [ithinkCfg, setIthinkCfg] = useState(() => ({
+    ...DEFAULT_ITHINK_CONFIG,
+    ...(s.shipping?.ithink || {}),
+  }))
+  const [ithinkTokenInput, setIthinkTokenInput] = useState('')
+  const [ithinkSecretInput, setIthinkSecretInput] = useState('')
+  const [ithinkCredBusy, setIthinkCredBusy] = useState(false)
+  const [ithinkTestBusy, setIthinkTestBusy] = useState(false)
+  const [ithinkWarehouses, setIthinkWarehouses] = useState([])
+  const [ithinkTestNotice, setIthinkTestNotice] = useState('')
+  const [ithinkTestError, setIthinkTestError] = useState('')
 
   // Notifications
   const [notifEmail, setNotifEmail] = useState(s.notifications?.orderEmail !== false)
@@ -1242,6 +1260,12 @@ export function AdminSettingsSection({
       )
       setStandardCharge(String(src.shipping.standardCharge ?? 0))
       setCouriers(normalizeCouriersState(src.shipping.couriers))
+      if (src.shipping.ithink) {
+        setIthinkCfg({
+          ...DEFAULT_ITHINK_CONFIG,
+          ...src.shipping.ithink,
+        })
+      }
     }
     if (src.notifications) {
       setNotifEmail(src.notifications.orderEmail !== false)
@@ -1281,7 +1305,9 @@ export function AdminSettingsSection({
       courierProvider:
         connectedNames.length > 0
           ? connectedNames.join(', ')
-          : 'Manual / Configurable',
+          : ithinkCfg.enabled && ithinkInfo.configured
+            ? 'iThink Logistics'
+            : 'Manual / Configurable',
       courierAutoDispatch,
       general: {
         storeUrl: storeUrl.trim() || 'https://harban.web.app',
@@ -1309,6 +1335,14 @@ export function AdminSettingsSection({
         freeShippingMin: freeMinNum,
         standardCharge: stdChargeNum,
         couriers: activeCouriers,
+        ithink: {
+          ...DEFAULT_ITHINK_CONFIG,
+          ...ithinkCfg,
+          defaultWeightGrams: Math.max(50, Math.round(Number(ithinkCfg.defaultWeightGrams) || 450)),
+          defaultLengthCm: Math.max(1, Math.round(Number(ithinkCfg.defaultLengthCm) || 18)),
+          defaultWidthCm: Math.max(1, Math.round(Number(ithinkCfg.defaultWidthCm) || 12)),
+          defaultHeightCm: Math.max(1, Math.round(Number(ithinkCfg.defaultHeightCm) || 8)),
+        },
       },
       notifications: {
         orderEmail: notifEmail,
@@ -1370,6 +1404,67 @@ export function AdminSettingsSection({
       )
     } finally {
       setSaving(false)
+    }
+  }
+
+  const handleSaveIthinkCredentials = async (clear = false) => {
+    if (!onSaveIthinkCredentials) return
+    setIthinkTestError('')
+    setIthinkTestNotice('')
+    if (!clear && (!ithinkTokenInput.trim() || !ithinkSecretInput.trim())) {
+      setIthinkTestError('Enter both Access Token and Secret Key from iThink Logistics.')
+      return
+    }
+    setIthinkCredBusy(true)
+    try {
+      await onSaveIthinkCredentials({
+        accessToken: ithinkTokenInput.trim(),
+        secretKey: ithinkSecretInput.trim(),
+        clear,
+      })
+      setIthinkTokenInput('')
+      setIthinkSecretInput('')
+      setIthinkTestNotice(
+        clear
+          ? 'Saved credentials cleared.'
+          : 'Credentials saved server-side. Click "Test Connection & Fetch Warehouses" next.',
+      )
+      await onReload?.()
+    } catch (err) {
+      setIthinkTestError(
+        err instanceof Error ? err.message : 'Unable to save iThink credentials.',
+      )
+    } finally {
+      setIthinkCredBusy(false)
+    }
+  }
+
+  const handleTestIthink = async () => {
+    if (!onTestIthinkConnection) return
+    setIthinkTestBusy(true)
+    setIthinkTestError('')
+    setIthinkTestNotice('')
+    try {
+      const res = await onTestIthinkConnection({
+        environment: ithinkCfg.environment,
+      })
+      const list = Array.isArray(res?.warehouses) ? res.warehouses : []
+      setIthinkWarehouses(list)
+      setIthinkTestNotice(res?.message || 'Connected to iThink Logistics!')
+      if (!ithinkCfg.pickupWarehouseId && list.length === 1 && list[0]?.id) {
+        setIthinkCfg((prev) => ({
+          ...prev,
+          pickupWarehouseId: list[0].id,
+        }))
+      }
+      pushToast?.(res?.message || 'iThink Logistics connected!')
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'iThink connection check failed.'
+      setIthinkTestError(msg)
+      pushToast?.(msg)
+    } finally {
+      setIthinkTestBusy(false)
     }
   }
 
@@ -1919,12 +2014,365 @@ export function AdminSettingsSection({
                 </label>
               </div>
 
+              <div className="bg-[#F7F8FA] border border-[#E2E4E8] rounded-2xl p-4 sm:p-5 space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#E2E4E8] pb-3.5">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h3 className="font-display font-bold text-[15px] text-[#111315]">
+                        iThink Logistics (Primary Aggregator &amp; Anti-RTO)
+                      </h3>
+                      <span
+                        className={`text-[11px] font-semibold px-2.5 py-0.5 rounded-full ${
+                          ithinkInfo.configured
+                            ? 'bg-[#DCFCE7] text-[#15803D]'
+                            : 'bg-amber-50 text-amber-800 border border-amber-200'
+                        }`}
+                      >
+                        {ithinkInfo.configured
+                          ? ithinkInfo.source === 'env'
+                            ? 'Connected (Server Env)'
+                            : 'Connected (Saved)'
+                          : 'Keys Needed'}
+                      </span>
+                    </div>
+                    <p className="text-[12px] text-[#6B7078]">
+                      Generate AWB labels, compare live courier rates (Delhivery, Blue Dart, Xpressbees, Ekart), and enforce COD order verification before dispatch.
+                    </p>
+                  </div>
+
+                  <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(ithinkCfg.enabled)}
+                      onChange={(e) =>
+                        setIthinkCfg((prev) => ({ ...prev, enabled: e.target.checked }))
+                      }
+                      className="sr-only peer"
+                    />
+                    <div className="w-9 h-5 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#16181A]" />
+                  </label>
+                </div>
+
+                {/* API Credentials Block */}
+                <div className="bg-white border border-[#E2E4E8] rounded-xl p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-[12.5px] font-semibold text-[#111315]">
+                      <ShieldCheck size={14} className="text-[#15803D]" />
+                      API Credentials (iThink Dashboard → Settings → API Settings)
+                    </div>
+                    {ithinkInfo.configured && (
+                      <span className="text-[11px] font-mono text-[#6B7078]">
+                        Token ••••{ithinkInfo.accessTokenLast4 || '****'} · Secret ••••
+                        {ithinkInfo.secretKeyLast4 || '****'}
+                      </span>
+                    )}
+                  </div>
+
+                  {ithinkInfo.source === 'env' ? (
+                    <p className="text-[12px] text-[#15803D] bg-[#DCFCE7]/50 border border-[#BBF7D0] rounded-lg px-3 py-2">
+                      Using secure server environment variables (<code className="font-mono">ITHINK_ACCESS_TOKEN</code> / <code className="font-mono">ITHINK_SECRET_KEY</code>). Credentials are never sent to browsers.
+                    </p>
+                  ) : (
+                    <>
+                      <div className="grid sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[#374151] mb-1">
+                            Access Token
+                          </label>
+                          <input
+                            type="password"
+                            autoComplete="off"
+                            value={ithinkTokenInput}
+                            onChange={(e) => setIthinkTokenInput(e.target.value)}
+                            placeholder={
+                              ithinkInfo.configured
+                                ? `Saved (••••${ithinkInfo.accessTokenLast4}) — paste to replace`
+                                : 'Paste iThink access_token'
+                            }
+                            className="w-full bg-[#F7F8FA] border border-[#E2E4E8] rounded-xl px-3 py-2 text-[12.5px] font-mono outline-none focus:border-[#16181A]"
+                          />
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-[#374151] mb-1">
+                            Secret Key
+                          </label>
+                          <input
+                            type="password"
+                            autoComplete="off"
+                            value={ithinkSecretInput}
+                            onChange={(e) => setIthinkSecretInput(e.target.value)}
+                            placeholder={
+                              ithinkInfo.configured
+                                ? `Saved (••••${ithinkInfo.secretKeyLast4}) — paste to replace`
+                                : 'Paste iThink secret_key'
+                            }
+                            className="w-full bg-[#F7F8FA] border border-[#E2E4E8] rounded-xl px-3 py-2 text-[12.5px] font-mono outline-none focus:border-[#16181A]"
+                          />
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={ithinkCredBusy}
+                          onClick={() => handleSaveIthinkCredentials(false)}
+                          className="inline-flex items-center gap-1.5 bg-[#16181A] hover:bg-[#272A2E] disabled:opacity-50 text-white text-[12px] font-semibold px-3.5 py-2 rounded-xl cursor-pointer"
+                        >
+                          <Lock size={12} />
+                          {ithinkCredBusy ? 'Saving...' : 'Save API Keys Securely'}
+                        </button>
+                        {ithinkInfo.source === 'db' && (
+                          <button
+                            type="button"
+                            disabled={ithinkCredBusy}
+                            onClick={() => handleSaveIthinkCredentials(true)}
+                            className="inline-flex items-center gap-1 bg-white border border-[#E2E4E8] hover:bg-red-50 hover:text-red-700 text-[#6B7078] text-[12px] font-semibold px-3 py-2 rounded-xl cursor-pointer"
+                          >
+                            Clear Keys
+                          </button>
+                        )}
+                      </div>
+                    </>
+                  )}
+
+                  <div className="pt-1 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={ithinkTestBusy}
+                      onClick={handleTestIthink}
+                      className="inline-flex items-center gap-1.5 bg-white border border-[#E2E4E8] hover:bg-[#F1F2F4] disabled:opacity-50 text-[#111315] text-[12px] font-semibold px-3.5 py-2 rounded-xl cursor-pointer"
+                    >
+                      <RefreshCw size={12} className={ithinkTestBusy ? 'animate-spin' : ''} />
+                      {ithinkTestBusy ? 'Checking API...' : 'Test Connection & Fetch Warehouses'}
+                    </button>
+                    <span className="text-[11px] text-[#6B7078]">
+                      Keys stay encrypted/server-side only and are never exposed to storefront visitors.
+                    </span>
+                  </div>
+
+                  {ithinkTestNotice && (
+                    <div className="text-[12px] text-[#15803D] bg-[#DCFCE7]/60 border border-[#BBF7D0] rounded-lg px-3 py-2 flex items-center gap-1.5">
+                      <CheckCircle2 size={14} className="shrink-0" />
+                      <span>{ithinkTestNotice}</span>
+                    </div>
+                  )}
+                  {ithinkTestError && (
+                    <div className="text-[12px] text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                      {ithinkTestError}
+                    </div>
+                  )}
+                </div>
+
+                {/* Dispatch Rules & Parcel Defaults */}
+                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[11.5px] font-semibold text-[#374151] mb-1">
+                      Environment
+                    </label>
+                    <select
+                      value={ithinkCfg.environment}
+                      onChange={(e) =>
+                        setIthinkCfg((prev) => ({
+                          ...prev,
+                          environment: e.target.value === 'staging' ? 'staging' : 'production',
+                        }))
+                      }
+                      className="w-full bg-white border border-[#E2E4E8] rounded-xl px-3 py-2 text-[12.5px] outline-none focus:border-[#16181A]"
+                    >
+                      <option value="production">Production (Live AWB)</option>
+                      <option value="staging">Staging / Pre-Alpha (Test)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11.5px] font-semibold text-[#374151] mb-1">
+                      Priority Courier
+                    </label>
+                    <select
+                      value={ithinkCfg.preferredLogistics}
+                      onChange={(e) =>
+                        setIthinkCfg((prev) => ({
+                          ...prev,
+                          preferredLogistics: e.target.value,
+                        }))
+                      }
+                      className="w-full bg-white border border-[#E2E4E8] rounded-xl px-3 py-2 text-[12.5px] outline-none focus:border-[#16181A]"
+                    >
+                      <option value="Delhivery">Delhivery (Recommended)</option>
+                      <option value="Blue Dart">Blue Dart (Express / Low RTO)</option>
+                      <option value="Auto">Auto (iThink Smart Select)</option>
+                      <option value="Xpressbees">Xpressbees</option>
+                      <option value="Ekart">Ekart Logistics</option>
+                      <option value="Ecom Express">Ecom Express</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11.5px] font-semibold text-[#374151] mb-1">
+                      Shipping Mode
+                    </label>
+                    <select
+                      value={ithinkCfg.shippingMode}
+                      onChange={(e) =>
+                        setIthinkCfg((prev) => ({
+                          ...prev,
+                          shippingMode: e.target.value === 'air' ? 'air' : 'surface',
+                        }))
+                      }
+                      className="w-full bg-white border border-[#E2E4E8] rounded-xl px-3 py-2 text-[12.5px] outline-none focus:border-[#16181A]"
+                    >
+                      <option value="surface">Surface (Economical)</option>
+                      <option value="air">Air (Fastest)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11.5px] font-semibold text-[#374151] mb-1">
+                      Pickup Warehouse ID
+                    </label>
+                    {ithinkWarehouses.length > 0 ? (
+                      <select
+                        value={ithinkCfg.pickupWarehouseId}
+                        onChange={(e) =>
+                          setIthinkCfg((prev) => ({
+                            ...prev,
+                            pickupWarehouseId: e.target.value,
+                          }))
+                        }
+                        className="w-full bg-white border border-[#E2E4E8] rounded-xl px-3 py-2 text-[12.5px] outline-none focus:border-[#16181A]"
+                      >
+                        <option value="">Use Store Info Address (Fallback)</option>
+                        {ithinkWarehouses.map((w) => (
+                          <option key={w.id} value={w.id}>
+                            #{w.id} — {w.name} ({w.pincode || w.city})
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        value={ithinkCfg.pickupWarehouseId}
+                        onChange={(e) =>
+                          setIthinkCfg((prev) => ({
+                            ...prev,
+                            pickupWarehouseId: e.target.value,
+                          }))
+                        }
+                        placeholder="Optional (auto-loaded on Test)"
+                        className="w-full bg-white border border-[#E2E4E8] rounded-xl px-3 py-2 text-[12.5px] font-mono outline-none focus:border-[#16181A]"
+                      />
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-[11.5px] font-semibold text-[#374151] mb-1">
+                      Default Parcel Weight (grams)
+                    </label>
+                    <input
+                      type="number"
+                      min="50"
+                      value={ithinkCfg.defaultWeightGrams}
+                      onChange={(e) =>
+                        setIthinkCfg((prev) => ({
+                          ...prev,
+                          defaultWeightGrams: e.target.value,
+                        }))
+                      }
+                      className="w-full bg-white border border-[#E2E4E8] rounded-xl px-3 py-2 text-[12.5px] tabular-nums outline-none focus:border-[#16181A]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11.5px] font-semibold text-[#374151] mb-1">
+                      Box Dimensions L × W × H (cm)
+                    </label>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      <input
+                        type="number"
+                        min="1"
+                        value={ithinkCfg.defaultLengthCm}
+                        onChange={(e) =>
+                          setIthinkCfg((prev) => ({
+                            ...prev,
+                            defaultLengthCm: e.target.value,
+                          }))
+                        }
+                        aria-label="Length cm"
+                        className="w-full bg-white border border-[#E2E4E8] rounded-xl px-2 py-2 text-[12px] text-center tabular-nums outline-none focus:border-[#16181A]"
+                      />
+                      <input
+                        type="number"
+                        min="1"
+                        value={ithinkCfg.defaultWidthCm}
+                        onChange={(e) =>
+                          setIthinkCfg((prev) => ({
+                            ...prev,
+                            defaultWidthCm: e.target.value,
+                          }))
+                        }
+                        aria-label="Width cm"
+                        className="w-full bg-white border border-[#E2E4E8] rounded-xl px-2 py-2 text-[12px] text-center tabular-nums outline-none focus:border-[#16181A]"
+                      />
+                      <input
+                        type="number"
+                        min="1"
+                        value={ithinkCfg.defaultHeightCm}
+                        onChange={(e) =>
+                          setIthinkCfg((prev) => ({
+                            ...prev,
+                            defaultHeightCm: e.target.value,
+                          }))
+                        }
+                        aria-label="Height cm"
+                        className="w-full bg-white border border-[#E2E4E8] rounded-xl px-2 py-2 text-[12px] text-center tabular-nums outline-none focus:border-[#16181A]"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Anti-RTO COD Verification Guard */}
+                <div className="flex items-center justify-between gap-3 bg-white border border-[#E2E4E8] rounded-xl px-4 py-3">
+                  <div>
+                    <p className="text-[13px] font-semibold text-[#111315]">
+                      Anti-RTO Guard: Require COD Confirmation Before Dispatch
+                    </p>
+                    <p className="text-[11.5px] text-[#6B7078]">
+                      Prevents generating AWBs for Cash on Delivery orders until you tick customer phone/WhatsApp verification inside Order Detail.
+                    </p>
+                  </div>
+                  <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                    <input
+                      type="checkbox"
+                      checked={ithinkCfg.requireCodVerifyBeforeDispatch !== false}
+                      onChange={(e) =>
+                        setIthinkCfg((prev) => ({
+                          ...prev,
+                          requireCodVerifyBeforeDispatch: e.target.checked,
+                        }))
+                      }
+                      className="sr-only peer"
+                    />
+                    <div className="w-9 h-5 bg-gray-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-[#16181A]" />
+                  </label>
+                </div>
+
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={saving}
+                    onClick={handleSave}
+                    className="inline-flex items-center gap-1.5 bg-[#16181A] hover:bg-[#272A2E] disabled:opacity-50 text-white text-[12px] font-semibold px-4 py-2 rounded-xl cursor-pointer"
+                  >
+                    <Save size={13} />
+                    {saving ? 'Saving...' : 'Save iThink & Shipping Rules'}
+                  </button>
+                </div>
+              </div>
+
               <div className="space-y-2.5 pt-2">
                 <p className="font-display font-bold text-[13.5px] text-[#111315]">
-                  Courier Partner Integrations
+                  Direct / Manual Courier Overrides (Optional)
                 </p>
                 <p className="text-[12px] text-[#6B7078]">
-                  Enter partner API token if available and click Connect to persist in database.
+                  Optional fallback toggles if you ever ship directly outside iThink Logistics.
                 </p>
                 {[
                   { name: 'Delhivery', desc: 'Pan-India surface & express shipping API' },
@@ -2435,6 +2883,37 @@ export function AdminSettingsSection({
                 >
                   {isConfigured ? 'Active' : 'Setup Needed'}
                 </span>
+              </div>
+
+              <div className="bg-[#F7F8FA] border border-[#E2E4E8] rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5">
+                  <p className="font-semibold text-[13.5px] text-[#111315]">
+                    iThink Logistics Courier Aggregator
+                  </p>
+                  <p className="text-[12px] text-[#6B7078]">
+                    Status: {ithinkInfo.configured ? 'Keys Connected' : 'Keys Needed'} · Env:{' '}
+                    {ithinkCfg.environment === 'staging' ? 'Staging' : 'Production'} · Priority:{' '}
+                    {ithinkCfg.preferredLogistics || 'Delhivery'}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`text-[11.5px] font-semibold px-3 py-1 rounded-full ${
+                      ithinkInfo.configured
+                        ? 'bg-[#DCFCE7] text-[#15803D]'
+                        : 'bg-amber-50 text-amber-700'
+                    }`}
+                  >
+                    {ithinkInfo.configured ? 'Active' : 'Setup Needed'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('shipping')}
+                    className="bg-[#16181A] hover:bg-[#272A2E] text-white text-[12px] font-semibold px-3.5 py-1.5 rounded-xl cursor-pointer"
+                  >
+                    Configure
+                  </button>
+                </div>
               </div>
             </div>
           )}

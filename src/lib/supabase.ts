@@ -301,7 +301,7 @@ export async function fetchCatalogFromSupabase(): Promise<{
           price,
           mrp,
           stock,
-          rating: Number.isFinite(Number(r.rating)) ? Number(r.rating) : 4.7,
+          rating: Number.isFinite(Number(r.rating)) ? Number(r.rating) : 0,
           reviewsCount: Math.max(
             0,
             Math.round(Number(r.reviews_count ?? r.reviews ?? 0) || 0),
@@ -791,8 +791,26 @@ export async function syncOrderToSupabase(order: {
 
 export async function deleteOrderFromSupabaseByCode(orderCode: string) {
   return runSupabaseSync('order_code_cleanup', async (sb) => {
-    await sb.from('order_items').delete().eq('order_code', orderCode)
-    await sb.from('orders').delete().eq('order_code', orderCode)
+    for (const tbl of [
+      'fulfillments',
+      'payments',
+      'cart_events',
+      'checkout_events',
+      'marketing_attributions',
+    ]) {
+      const { error } = await sb.from(tbl).delete().eq('order_code', orderCode)
+      if (error && !/does not exist|schema cache/i.test(error.message)) {
+        throw new Error(`Supabase ${tbl} delete: ${error.message}`)
+      }
+    }
+    assertSbOk(
+      await sb.from('order_items').delete().eq('order_code', orderCode),
+      'order_items_delete',
+    )
+    assertSbOk(
+      await sb.from('orders').delete().eq('order_code', orderCode),
+      'orders_delete',
+    )
   })
 }
 
@@ -1016,3 +1034,32 @@ export async function deleteCustomerFromSupabase(uid: string) {
   })
 }
 
+export async function syncReviewToSupabase(review: {
+  productId?: string | null
+  productName: string
+  authorName: string
+  city: string
+  rating: number
+  quote: string
+  isApproved?: boolean
+}) {
+  return runSupabaseSync('review-insert', async (sb) => {
+    const baseRow = {
+      author_name: review.authorName,
+      city: review.city,
+      quote: review.quote,
+      product_name: review.productName,
+      rating: review.rating,
+    }
+    const { error } = await sb.from('reviews').insert({
+      ...baseRow,
+      product_id: review.productId ?? null,
+      is_approved: review.isApproved !== false,
+    })
+    if (error && /column .* does not exist|schema cache/i.test(error.message)) {
+      assertSbOk(await sb.from('reviews').insert(baseRow), 'review-insert-fallback')
+    } else if (error) {
+      throw new Error(`reviews: ${error.message}`)
+    }
+  })
+}

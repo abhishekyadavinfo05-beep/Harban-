@@ -23,7 +23,7 @@ create table if not exists public.products (
   price integer not null check (price >= 0),
   mrp integer not null check (mrp >= 0),
   stock integer not null default 50 check (stock >= 0),
-  rating real not null default 4.7,
+  rating real not null default 0,
   reviews_count integer not null default 0,
   image text not null default '',
   images jsonb not null default '[]'::jsonb,

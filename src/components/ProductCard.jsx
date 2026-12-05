@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ShoppingCart } from 'lucide-react'
+import { Stars } from './ui'
 import { formatINR, useShop } from '../store/shop'
 
 /* Product card matching the original build: square image well with a
@@ -46,6 +47,7 @@ export default function ProductCard({ product }) {
             key={src}
             src={src}
             alt={`${product.name} view ${i + 1}`}
+            referrerPolicy="no-referrer"
             className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-500 ${
               i === active ? 'opacity-100' : 'opacity-0'
             }`}
@@ -83,9 +85,44 @@ export default function ProductCard({ product }) {
           </p>
         </button>
 
-        {/* spacer keeps the price row and button pinned to the bottom, so
-            every card lines up no matter how long its copy is */}
+        {/* spacer keeps the rating, price row and button pinned to the bottom,
+            so every card lines up cleanly across rows */}
         <div className="flex-1 min-h-2 sm:min-h-3" aria-hidden="true" />
+
+        {(() => {
+          const reviewCount = Math.max(0, Number(product.reviews) || 0)
+          const ratingVal =
+            reviewCount > 0 ? Math.min(5, Math.max(0, Number(product.rating) || 0)) : 0
+          return (
+            <button
+              type="button"
+              onClick={openProduct}
+              className="inline-flex items-center gap-1.5 text-[11.5px] text-neutral-500 mb-1.5 w-fit cursor-pointer tabular-nums hover:text-[#1D5CAD] transition"
+              aria-label={
+                reviewCount > 0
+                  ? `Rated ${ratingVal.toFixed(1)} out of 5 from ${reviewCount.toLocaleString('en-IN')} reviews`
+                  : '0 reviews yet'
+              }
+            >
+              <Stars rating={ratingVal} size={11} />
+              {reviewCount > 0 ? (
+                <>
+                  <span className="font-bold text-[#0C1B2E]">
+                    {ratingVal.toFixed(1)}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span className="whitespace-nowrap">
+                    {reviewCount.toLocaleString('en-IN')}
+                  </span>
+                </>
+              ) : (
+                <span className="font-medium text-neutral-400 whitespace-nowrap">
+                  0 reviews
+                </span>
+              )}
+            </button>
+          )
+        })()}
 
         <div className="flex items-baseline gap-2 flex-wrap">
           <span className="font-extrabold text-[15.5px] sm:text-[16px] tabular-nums">

@@ -4,7 +4,6 @@ import {
   faqs as seedFaqs,
   marqueeStats,
   products as seedProducts,
-  testimonials as seedTestimonials,
 } from '../data/products'
 import { packStoreSettings, unpackStoreSettings } from './storeSettings'
 
@@ -101,7 +100,7 @@ function mapProductRow(r: any) {
     tagline: String(r.tagline || r.short_desc || 'Precision Grooming'),
     price,
     mrp,
-    rating: Number.isFinite(Number(r.rating)) ? Number(r.rating) : 4.7,
+    rating: Number.isFinite(Number(r.rating)) ? Number(r.rating) : 0,
     reviews: Math.max(0, Math.round(Number(r.reviews_count ?? 0) || 0)),
     image: primary,
     images: normalizedImages,
@@ -406,7 +405,7 @@ export async function sbGetStorefront(includeInactive = false) {
       .select('*')
       .order('sort_order', { ascending: true })
       .order('id', { ascending: true }),
-    sb.from('reviews').select('*').order('id', { ascending: true }),
+    sb.from('reviews').select('*').order('id', { ascending: false }),
     sb.from('faqs').select('*').order('sort_order', { ascending: true }),
     sb.from('store_settings').select('*').eq('id', 'default').maybeSingle(),
   ])
@@ -451,7 +450,7 @@ export async function sbGetStorefront(includeInactive = false) {
               ? new Date(r.created_at).getTime()
               : Date.now(),
           }))
-      : seedTestimonials
+      : []
 
   const faqs =
     !faqRes.error && Array.isArray(faqRes.data) && faqRes.data.length > 0
@@ -1044,6 +1043,62 @@ export async function sbSendContactMessage(msg: {
   return { ok: true }
 }
 
+export async function sbSubmitReview(payload: {
+  productId?: string | null
+  productName?: string | null
+  name: string
+  city?: string
+  rating: number
+  comment: string
+}) {
+  const sb = getBrowserSupabase()
+  const cleanName = String(payload.name || '').trim().slice(0, 60)
+  const cleanCity = String(payload.city || '').trim().slice(0, 50) || 'India'
+  const cleanQuote = String(payload.comment || '').trim().slice(0, 600)
+  const cleanRating = Math.min(5, Math.max(1, Math.round(Number(payload.rating) || 5)))
+
+  if (cleanName.length < 2) {
+    throw new Error('Please enter your name (at least 2 characters).')
+  }
+  if (cleanQuote.length < 5) {
+    throw new Error('Please write your review (at least 5 characters).')
+  }
+
+  const productName = String(payload.productName || 'HARBAN Grooming').trim()
+  const { data, error } = await sb
+    .from('reviews')
+    .insert({
+      product_id: payload.productId ?? null,
+      author_name: cleanName,
+      city: cleanCity,
+      quote: cleanQuote,
+      product_name: productName,
+      rating: cleanRating,
+      is_approved: true,
+    })
+    .select()
+    .single()
+
+  if (error) {
+    throw new Error(error.message || 'Unable to save review.')
+  }
+
+  return {
+    review: {
+      id: data.id,
+      productId: data.product_id ?? payload.productId ?? null,
+      n: data.author_name,
+      c: data.city,
+      t: data.quote,
+      p: data.product_name,
+      rating: data.rating ?? cleanRating,
+      isApproved: data.is_approved !== false,
+      createdAt: data.created_at ? new Date(data.created_at).getTime() : Date.now(),
+    },
+    product: null,
+  }
+}
+
 export async function sbLogCartEvent(event: any) {
   try {
     const sb = getBrowserSupabase()
@@ -1242,7 +1297,7 @@ export async function sbSaveProduct(payload: any) {
     price: Math.max(0, Math.round(Number(payload.price) || 0)),
     mrp: Math.max(0, Math.round(Number(payload.mrp ?? payload.price) || 0)),
     stock: Math.max(0, Math.round(Number(payload.stock ?? 50) || 0)),
-    rating: Number(payload.rating ?? 4.7) || 4.7,
+    rating: Number(payload.rating ?? 0) || 0,
     reviews_count: Number(payload.reviews ?? 0) || 0,
     image: String(payload.image || (payload.images?.[0] ?? '/images/product-ht100.jpg')),
     images: Array.isArray(payload.images) && payload.images.length
@@ -1670,6 +1725,36 @@ export async function sbUpdateAdminOrder(orderCode: string, patch: any) {
       payRes.error ? [] : payRes.data || [],
     ),
   }
+}
+
+export async function sbDeleteAdminOrder(orderCode: string) {
+  const sb = getBrowserSupabase()
+  const cleanCode = String(orderCode || '')
+    .trim()
+    .replace(/^#+/, '')
+    .toUpperCase()
+  if (!cleanCode) {
+    throw new Error('Order code is required.')
+  }
+
+  for (const tbl of [
+    'fulfillments',
+    'payments',
+    'cart_events',
+    'checkout_events',
+    'marketing_attributions',
+    'order_items',
+  ]) {
+    const { error } = await sb.from(tbl).delete().eq('order_code', cleanCode)
+    if (error && !/does not exist|schema cache/i.test(error.message)) {
+      throw new Error(error.message)
+    }
+  }
+
+  const { error } = await sb.from('orders').delete().eq('order_code', cleanCode)
+  if (error) throw new Error(error.message)
+
+  return { ok: true, orderCode: cleanCode }
 }
 
 export async function sbUploadImage({

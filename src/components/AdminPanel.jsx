@@ -130,6 +130,14 @@ export default function AdminPanel() {
     createAdminCustomer,
     createAdminOrder,
     updateAdminOrder,
+    deleteAdminOrder,
+    saveIthinkCredentials,
+    testIthinkConnection,
+    checkOrderIthinkRates,
+    dispatchOrderToIthink,
+    syncOrderIthinkTracking,
+    getOrderIthinkLabel,
+    cancelOrderIthinkShipment,
     uploadAdminImage,
     pushToast,
     user,
@@ -904,6 +912,14 @@ export default function AdminPanel() {
                 externalCreateTrigger={createOrderTrigger}
                 onCreateOrder={createAdminOrder}
                 onUpdateOrder={updateAdminOrder}
+                onDeleteOrder={deleteAdminOrder}
+                onCheckIthinkRates={checkOrderIthinkRates}
+                onDispatchIthink={dispatchOrderToIthink}
+                onSyncIthink={syncOrderIthinkTracking}
+                onGetIthinkLabel={getOrderIthinkLabel}
+                onCancelIthinkShipment={cancelOrderIthinkShipment}
+                ithinkSettings={overview.settings?.shipping?.ithink}
+                ithinkIntegration={overview.integrations?.ithink}
                 onReload={reload}
                 pushToast={pushToast}
               />
@@ -998,6 +1014,8 @@ export default function AdminPanel() {
                 onSyncSupabase={handleSyncSupabase}
                 syncingSupabase={syncingSupabase}
                 onSaveSettings={saveAdminSettings}
+                onSaveIthinkCredentials={saveIthinkCredentials}
+                onTestIthinkConnection={testIthinkConnection}
                 onUpdateUserRole={updateAdminCustomerRole}
                 onCreateUser={createAdminCustomer}
                 onDeleteUser={deleteAdminCustomer}

@@ -1,3 +1,17 @@
+export interface IthinkShippingConfig {
+  enabled: boolean
+  environment: 'production' | 'staging'
+  preferredLogistics: string
+  shippingMode: 'surface' | 'air'
+  pickupWarehouseId: string
+  storeId: string
+  defaultWeightGrams: number
+  defaultLengthCm: number
+  defaultWidthCm: number
+  defaultHeightCm: number
+  requireCodVerifyBeforeDispatch: boolean
+}
+
 export interface CourierPartnerConfig {
   connected: boolean
   apiKey: string
@@ -40,6 +54,7 @@ export interface ExtendedStoreSettings {
     freeShippingMin: number
     standardCharge: number
     couriers: Record<string, CourierPartnerConfig>
+    ithink: IthinkShippingConfig
   }
   notifications: {
     orderEmail: boolean
@@ -68,11 +83,26 @@ export interface ExtendedStoreSettings {
 }
 
 export const DEFAULT_COURIER_NAMES = [
+  'iThink Logistics',
   'Delhivery',
   'Blue Dart',
   'DTDC',
   'Ekart Logistics',
 ] as const
+
+export const DEFAULT_ITHINK_CONFIG: IthinkShippingConfig = {
+  enabled: true,
+  environment: 'production',
+  preferredLogistics: 'Delhivery',
+  shippingMode: 'surface',
+  pickupWarehouseId: '',
+  storeId: '',
+  defaultWeightGrams: 450,
+  defaultLengthCm: 18,
+  defaultWidthCm: 12,
+  defaultHeightCm: 8,
+  requireCodVerifyBeforeDispatch: true,
+}
 
 export const DEFAULT_STORE_SETTINGS: ExtendedStoreSettings = {
   id: 'default',
@@ -82,7 +112,7 @@ export const DEFAULT_STORE_SETTINGS: ExtendedStoreSettings = {
   lowStockThreshold: 5,
   freeShippingThreshold: 1500,
   razorpayTestMode: false,
-  courierProvider: 'Manual / Configurable',
+  courierProvider: 'iThink Logistics',
   courierApiEndpoint: '',
   courierAutoDispatch: false,
   general: {
@@ -111,11 +141,13 @@ export const DEFAULT_STORE_SETTINGS: ExtendedStoreSettings = {
     freeShippingMin: 1500,
     standardCharge: 0,
     couriers: {
+      'iThink Logistics': { connected: false, apiKey: '' },
       Delhivery: { connected: false, apiKey: '' },
       'Blue Dart': { connected: false, apiKey: '' },
       DTDC: { connected: false, apiKey: '' },
       'Ekart Logistics': { connected: false, apiKey: '' },
     },
+    ithink: { ...DEFAULT_ITHINK_CONFIG },
   },
   notifications: {
     orderEmail: true,
@@ -157,6 +189,38 @@ function parsePackedConfig(rawEndpoint: unknown): Record<string, any> | null {
     /* ignore malformed JSON */
   }
   return null
+}
+
+function normalizeIthinkConfig(raw: any): IthinkShippingConfig {
+  const src = raw && typeof raw === 'object' ? raw : {}
+  return {
+    enabled: src.enabled !== false,
+    environment: src.environment === 'staging' ? 'staging' : 'production',
+    preferredLogistics: String(
+      src.preferredLogistics ?? DEFAULT_ITHINK_CONFIG.preferredLogistics,
+    ).trim(),
+    shippingMode: src.shippingMode === 'air' ? 'air' : 'surface',
+    pickupWarehouseId: String(src.pickupWarehouseId ?? '').trim(),
+    storeId: String(src.storeId ?? '').trim(),
+    defaultWeightGrams: Math.max(
+      50,
+      Math.min(10000, Math.round(Number(src.defaultWeightGrams) || DEFAULT_ITHINK_CONFIG.defaultWeightGrams)),
+    ),
+    defaultLengthCm: Math.max(
+      1,
+      Math.min(1000, Math.round(Number(src.defaultLengthCm) || DEFAULT_ITHINK_CONFIG.defaultLengthCm)),
+    ),
+    defaultWidthCm: Math.max(
+      1,
+      Math.min(1000, Math.round(Number(src.defaultWidthCm) || DEFAULT_ITHINK_CONFIG.defaultWidthCm)),
+    ),
+    defaultHeightCm: Math.max(
+      1,
+      Math.min(1000, Math.round(Number(src.defaultHeightCm) || DEFAULT_ITHINK_CONFIG.defaultHeightCm)),
+    ),
+    requireCodVerifyBeforeDispatch:
+      src.requireCodVerifyBeforeDispatch !== false,
+  }
 }
 
 function normalizeCouriers(raw: any): Record<string, CourierPartnerConfig> {
@@ -334,6 +398,9 @@ export function unpackStoreSettings(row: any): ExtendedStoreSettings {
       couriers: normalizeCouriers(
         src.shipping?.couriers ?? packed?.shipping?.couriers,
       ),
+      ithink: normalizeIthinkConfig(
+        src.shipping?.ithink ?? packed?.shipping?.ithink,
+      ),
     },
     notifications: {
       orderEmail:
@@ -470,6 +537,10 @@ export function packStoreSettings(
       couriers: normalizeCouriers({
         ...base.shipping.couriers,
         ...(input.shipping?.couriers || {}),
+      }),
+      ithink: normalizeIthinkConfig({
+        ...base.shipping.ithink,
+        ...(input.shipping?.ithink || {}),
       }),
     },
     notifications: { ...base.notifications, ...(input.notifications || {}) },

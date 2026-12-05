@@ -24,6 +24,7 @@ import {
   sbCreateCustomer,
   sbCreateRazorpayOrder,
   sbDeleteAddress,
+  sbDeleteAdminOrder,
   sbDeleteCategory,
   sbDeleteCustomer,
   sbDeleteDiscount,
@@ -46,6 +47,7 @@ import {
   sbSaveProduct,
   sbSendContactMessage,
   sbSetDefaultAddress,
+  sbSubmitReview,
   sbSubscribeNewsletter,
   sbTrackOrderByCode,
   sbUpdateAdminOrder,
@@ -631,7 +633,7 @@ export function ShopProvider({ children }) {
       if (Array.isArray(data.categories) && data.categories.length) {
         setCategories(data.categories)
       }
-      if (Array.isArray(data.testimonials) && data.testimonials.length) {
+      if (Array.isArray(data.testimonials)) {
         setTestimonials(data.testimonials)
       }
       if (Array.isArray(data.faqs) && data.faqs.length) {
@@ -707,6 +709,9 @@ export function ShopProvider({ children }) {
         }
         if (Array.isArray(fallbackData.categories) && fallbackData.categories.length) {
           setCategories(fallbackData.categories)
+        }
+        if (Array.isArray(fallbackData.testimonials)) {
+          setTestimonials(fallbackData.testimonials)
         }
       } catch {
         /* keep already-loaded seed/cached storefront state */
@@ -1586,6 +1591,62 @@ export function ShopProvider({ children }) {
     }
   }, [])
 
+  const submitReview = useCallback(
+    async ({ productId = null, productName = '', name, city = '', rating = 5, comment }) => {
+      try {
+        const cleanRating = Math.min(5, Math.max(1, Math.round(Number(rating) || 5)))
+        const payload = {
+          productId,
+          productName,
+          name: String(name || '').trim(),
+          city: String(city || '').trim() || 'India',
+          rating: cleanRating,
+          comment: String(comment || '').trim(),
+        }
+        const data = await withSupabaseFallback(
+          () =>
+            apiFetch('/api/reviews', {
+              method: 'POST',
+              body: JSON.stringify(payload),
+            }),
+          () => sbSubmitReview(payload),
+        )
+
+        if (data?.review) {
+          setTestimonials((prev) => [data.review, ...prev])
+        }
+        if (data?.product) {
+          setProducts((prev) =>
+            prev.map((p) => (p.id === data.product.id ? data.product : p)),
+          )
+        } else if (productId) {
+          setProducts((prev) =>
+            prev.map((p) => {
+              if (p.id !== productId) return p
+              const prevCount = Math.max(0, Number(p.reviews) || 0)
+              const prevRating = prevCount > 0 ? Number(p.rating) || 0 : 0
+              const nextCount = prevCount + 1
+              const nextRating =
+                Math.round((((prevRating * prevCount) + cleanRating) / nextCount) * 10) / 10
+              return { ...p, reviews: nextCount, rating: nextRating }
+            }),
+          )
+        }
+
+        pushToast('Thank you! Your review has been published.')
+        void refreshStorefront()
+        return { ok: true, review: data?.review || null }
+      } catch (error) {
+        return {
+          ok: false,
+          error:
+            error instanceof Error ? error.message : 'Unable to submit review.',
+        }
+      }
+    },
+    [pushToast, refreshStorefront],
+  )
+
   /* ---------------------------------------------- Admin Studio Operations */
   const loadAdminOverview = useCallback(async () => {
     return withSupabaseFallback(
@@ -1737,6 +1798,34 @@ export function ShopProvider({ children }) {
     [pushToast],
   )
 
+  const deleteAdminOrder = useCallback(
+    async (orderCode, { silent = false } = {}) => {
+      const clean = String(orderCode || '')
+        .trim()
+        .replace(/^#+/, '')
+        .toUpperCase()
+      if (!clean) throw new Error('Order code is required.')
+      const data = await withSupabaseFallback(
+        () =>
+          apiFetch(`/api/admin/orders/${encodeURIComponent(clean)}`, {
+            method: 'DELETE',
+          }),
+        () => sbDeleteAdminOrder(clean),
+      )
+      setOrders((prev) =>
+        prev.filter((o) => String(o.id || '').toUpperCase() !== clean),
+      )
+      setLastOrder((prev) =>
+        prev && String(prev.id || '').toUpperCase() === clean ? null : prev,
+      )
+      if (!silent) {
+        pushToast(`Order #${clean} deleted`)
+      }
+      return data
+    },
+    [pushToast],
+  )
+
   const uploadAdminImage = useCallback(async ({ filename, mimeType, dataBase64 }) => {
     const data = await withSupabaseFallback(
       () =>
@@ -1858,6 +1947,108 @@ export function ShopProvider({ children }) {
     [pushToast],
   )
 
+  const saveIthinkCredentials = useCallback(
+    async ({ accessToken, secretKey, clear = false } = {}) => {
+      const data = await apiFetch('/api/admin/integrations/ithink/credentials', {
+        method: 'POST',
+        body: JSON.stringify({ accessToken, secretKey, clear }),
+      })
+      pushToast(
+        clear
+          ? 'Saved iThink Logistics keys cleared'
+          : 'iThink Logistics credentials saved securely',
+      )
+      return data
+    },
+    [pushToast],
+  )
+
+  const testIthinkConnection = useCallback(async ({ environment } = {}) => {
+    return apiFetch('/api/admin/integrations/ithink/test', {
+      method: 'POST',
+      body: JSON.stringify({ environment }),
+    })
+  }, [])
+
+  const checkOrderIthinkRates = useCallback(async (orderCode, payload = {}) => {
+    return apiFetch(`/api/admin/orders/${encodeURIComponent(orderCode)}/ithink/rates`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+  }, [])
+
+  const dispatchOrderToIthink = useCallback(
+    async (orderCode, payload = {}) => {
+      const data = await apiFetch(
+        `/api/admin/orders/${encodeURIComponent(orderCode)}/ithink/dispatch`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        },
+      )
+      if (data?.order) {
+        const cleanId = String(data.order.id || orderCode).toUpperCase()
+        setOrders((prev) =>
+          prev.map((o) => (String(o.id || '').toUpperCase() === cleanId ? data.order : o)),
+        )
+      }
+      pushToast(
+        `AWB ${data?.shipment?.waybill || ''} generated via ${data?.shipment?.courierPartner || 'iThink Logistics'}`,
+      )
+      return data
+    },
+    [pushToast],
+  )
+
+  const syncOrderIthinkTracking = useCallback(
+    async (orderCode, payload = {}) => {
+      const data = await apiFetch(
+        `/api/admin/orders/${encodeURIComponent(orderCode)}/ithink/sync`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        },
+      )
+      if (data?.order) {
+        const cleanId = String(data.order.id || orderCode).toUpperCase()
+        setOrders((prev) =>
+          prev.map((o) => (String(o.id || '').toUpperCase() === cleanId ? data.order : o)),
+        )
+      }
+      pushToast(`Synced iThink status: ${data?.tracking?.currentStatus || 'Updated'}`)
+      return data
+    },
+    [pushToast],
+  )
+
+  const getOrderIthinkLabel = useCallback(async (orderCode, payload = {}) => {
+    return apiFetch(`/api/admin/orders/${encodeURIComponent(orderCode)}/ithink/label`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    })
+  }, [])
+
+  const cancelOrderIthinkShipment = useCallback(
+    async (orderCode, payload = {}) => {
+      const data = await apiFetch(
+        `/api/admin/orders/${encodeURIComponent(orderCode)}/ithink/cancel-shipment`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        },
+      )
+      if (data?.order) {
+        const cleanId = String(data.order.id || orderCode).toUpperCase()
+        setOrders((prev) =>
+          prev.map((o) => (String(o.id || '').toUpperCase() === cleanId ? data.order : o)),
+        )
+      }
+      pushToast(data?.message || 'iThink shipment AWB cancelled')
+      return data
+    },
+    [pushToast],
+  )
+
   const go = useCallback(
     (next, options) => {
       navigateRoute(next, options)
@@ -1936,6 +2127,7 @@ export function ShopProvider({ children }) {
       setDefaultAddress,
       subscribeNewsletter,
       sendContactMessage,
+      submitReview,
       refreshStorefront,
       loadAdminOverview,
       syncAdminSupabase,
@@ -1953,6 +2145,14 @@ export function ShopProvider({ children }) {
       createAdminCustomer,
       createAdminOrder,
       updateAdminOrder,
+      deleteAdminOrder,
+      saveIthinkCredentials,
+      testIthinkConnection,
+      checkOrderIthinkRates,
+      dispatchOrderToIthink,
+      syncOrderIthinkTracking,
+      getOrderIthinkLabel,
+      cancelOrderIthinkShipment,
       uploadAdminImage,
       cartOpen,
       setCartOpen,
@@ -2006,6 +2206,7 @@ export function ShopProvider({ children }) {
     setDefaultAddress,
     subscribeNewsletter,
     sendContactMessage,
+    submitReview,
     refreshStorefront,
     loadAdminOverview,
     syncAdminSupabase,
@@ -2023,6 +2224,14 @@ export function ShopProvider({ children }) {
     createAdminCustomer,
     createAdminOrder,
     updateAdminOrder,
+    deleteAdminOrder,
+    saveIthinkCredentials,
+    testIthinkConnection,
+    checkOrderIthinkRates,
+    dispatchOrderToIthink,
+    syncOrderIthinkTracking,
+    getOrderIthinkLabel,
+    cancelOrderIthinkShipment,
     uploadAdminImage,
     cartOpen,
     setCartOpen,

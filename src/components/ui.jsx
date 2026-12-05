@@ -2,14 +2,25 @@ import { Star, StarHalf } from 'lucide-react'
 
 /* Rating row — supports the half stars the original renders. */
 export function Stars({ rating = 5, size = 14, className = '' }) {
-  const full = Math.floor(rating)
-  const half = rating - full >= 0.5
+  const clamped = Math.min(5, Math.max(0, Number(rating) || 0))
+  const full = Math.floor(clamped)
+  const half = clamped - full >= 0.5 && full < 5 ? 1 : 0
+  const empty = Math.max(0, 5 - full - half)
   return (
     <span className={`inline-flex items-center gap-0.5 text-amber-400 ${className}`}>
       {Array.from({ length: full }).map((_, i) => (
-        <Star key={i} size={size} fill="currentColor" strokeWidth={0} />
+        <Star key={`f-${i}`} size={size} fill="currentColor" strokeWidth={0} />
       ))}
-      {half && <StarHalf size={size} fill="currentColor" strokeWidth={0} />}
+      {half === 1 && <StarHalf key="h" size={size} fill="currentColor" strokeWidth={0} />}
+      {Array.from({ length: empty }).map((_, i) => (
+        <Star
+          key={`e-${i}`}
+          size={size}
+          className="text-neutral-200"
+          fill="currentColor"
+          strokeWidth={0}
+        />
+      ))}
     </span>
   )
 }

@@ -77,7 +77,7 @@ function HomePage() {
       <ProductSlider
         products={topRated}
         title="Top Rated"
-        sub="Highest rated by verified buyers."
+        sub="Precision groomers engineered for daily sharpness."
         action={
           <button
             onClick={() => go('trimmers')}

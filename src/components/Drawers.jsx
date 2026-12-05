@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import Img from './Img'
 import ProductCard, { ProductRow } from './ProductCard'
+import { Reviews } from './Trust'
 import { SectionHead, Stars } from './ui'
 import {
   ORDER_STAGES,
@@ -304,12 +305,21 @@ export function QuickView() {
             </h2>
             <p className="text-[12.5px] text-neutral-500">{p.tagline}</p>
 
-            <div className="flex items-center gap-1.5 mt-2">
-              <Stars rating={p.rating} size={13} />
-              <span className="text-[11.5px] font-semibold text-neutral-500">
-                {p.rating} · {p.reviews.toLocaleString('en-IN')} reviews
-              </span>
-            </div>
+            {(() => {
+              const qvCount = Math.max(0, Number(p.reviews) || 0)
+              const qvRating =
+                qvCount > 0 ? Math.min(5, Math.max(0, Number(p.rating) || 0)) : 0
+              return (
+                <div className="flex items-center gap-1.5 mt-2">
+                  <Stars rating={qvRating} size={13} />
+                  <span className="text-[11.5px] font-semibold text-neutral-500 tabular-nums">
+                    {qvCount > 0
+                      ? `${qvRating.toFixed(1)} · ${qvCount.toLocaleString('en-IN')} review${qvCount === 1 ? '' : 's'}`
+                      : '0 reviews · No reviews yet'}
+                  </span>
+                </div>
+              )
+            })()}
 
             <div className="flex items-baseline gap-2 mt-3">
               <span className="font-display font-black text-[24px] tabular-nums">
@@ -712,73 +722,88 @@ export function ShopPage({ preset = 'all' }) {
   ]
 
   return (
-    <section className="max-w-7xl mx-auto px-4 py-8">
-      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 sm:flex-wrap sm:overflow-visible">
-        {filters.map((f) => (
-          <button
-            key={f.id}
-            onClick={() => setCat(f.id)}
-            className={`shrink-0 whitespace-nowrap text-[12.5px] font-bold px-4 py-2 rounded-full border transition ${
-              cat === f.id
-                ? 'bg-[#0C1B2E] text-white border-[#0C1B2E]'
-                : 'bg-white border-black/10 hover:border-[#1D5CAD]'
-            }`}
-          >
-            {f.label}
-          </button>
-        ))}
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-3 mt-5">
-        <p className="text-[13px] text-neutral-500">
-          <span className="font-bold text-neutral-800">{list.length}</span>{' '}
-          product{list.length === 1 ? '' : 's'}
-          {search.trim() && (
-            <>
-              {' '}
-              for &ldquo;{search}&rdquo;
-              <button
-                onClick={() => setSearch('')}
-                className="ml-2 text-[#1D5CAD] font-bold"
-              >
-                Clear
-              </button>
-            </>
-          )}
-        </p>
-        <label className="flex items-center gap-2 text-[12.5px]">
-          <span className="text-neutral-500 font-semibold">Sort</span>
-          <select
-            value={sort}
-            onChange={(e) => setSort(e.target.value)}
-            className="bg-white border border-black/10 rounded-full px-3 py-2 font-semibold outline-none"
-          >
-            <option value="popular">Most Popular</option>
-            <option value="low">Price: Low to High</option>
-            <option value="high">Price: High to Low</option>
-            <option value="rating">Top Rated</option>
-            <option value="off">Biggest Discount</option>
-          </select>
-        </label>
-      </div>
-
-      {list.length === 0 ? (
-        <div className="text-center py-16">
-          <p className="font-display font-extrabold text-lg">No products found</p>
-          <button
-            onClick={() => {
-              setSearch('')
-              setCat('all')
-            }}
-            className="mt-3 bg-[#0C1B2E] text-white text-[13px] font-bold px-5 py-2.5 rounded-full"
-          >
-            Reset filters
-          </button>
+    <>
+      <section className="max-w-7xl mx-auto px-4 py-8">
+        <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1 sm:flex-wrap sm:overflow-visible">
+          {filters.map((f) => (
+            <button
+              key={f.id}
+              onClick={() => setCat(f.id)}
+              className={`shrink-0 whitespace-nowrap text-[12.5px] font-bold px-4 py-2 rounded-full border transition ${
+                cat === f.id
+                  ? 'bg-[#0C1B2E] text-white border-[#0C1B2E]'
+                  : 'bg-white border-black/10 hover:border-[#1D5CAD]'
+              }`}
+            >
+              {f.label}
+            </button>
+          ))}
         </div>
-      ) : (
-        <ProductRow products={list} className="mt-5" />
-      )}
-    </section>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 mt-5">
+          <p className="text-[13px] text-neutral-500">
+            <span className="font-bold text-neutral-800">{list.length}</span>{' '}
+            product{list.length === 1 ? '' : 's'}
+            {search.trim() && (
+              <>
+                {' '}
+                for &ldquo;{search}&rdquo;
+                <button
+                  onClick={() => setSearch('')}
+                  className="ml-2 text-[#1D5CAD] font-bold"
+                >
+                  Clear
+                </button>
+              </>
+            )}
+          </p>
+          <label className="flex items-center gap-2 text-[12.5px]">
+            <span className="text-neutral-500 font-semibold">Sort</span>
+            <select
+              value={sort}
+              onChange={(e) => setSort(e.target.value)}
+              className="bg-white border border-black/10 rounded-full px-3 py-2 font-semibold outline-none"
+            >
+              <option value="popular">Most Popular</option>
+              <option value="low">Price: Low to High</option>
+              <option value="high">Price: High to Low</option>
+              <option value="rating">Top Rated</option>
+              <option value="off">Biggest Discount</option>
+            </select>
+          </label>
+        </div>
+
+        {list.length === 0 ? (
+          <div className="text-center py-16">
+            <p className="font-display font-extrabold text-lg">No products found</p>
+            <button
+              onClick={() => {
+                setSearch('')
+                setCat('all')
+              }}
+              className="mt-3 bg-[#0C1B2E] text-white text-[13px] font-bold px-5 py-2.5 rounded-full"
+            >
+              Reset filters
+            </button>
+          </div>
+        ) : (
+          <ProductRow products={list} className="mt-5" />
+        )}
+      </section>
+
+      <Reviews
+        filterProductIds={
+          list.length > 0 && list.length < products.length
+            ? list.map((p) => p.id)
+            : null
+        }
+        title={
+          cat !== 'all'
+            ? `Customer Reviews · ${filters.find((f) => f.id === cat)?.label || 'HARBAN'}`
+            : 'Loved Across India'
+        }
+      />
+    </>
   )
 }
 

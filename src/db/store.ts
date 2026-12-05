@@ -4,7 +4,6 @@ import {
   faqs as seedFaqs,
   marqueeStats,
   products as seedProducts,
-  testimonials as seedReviews,
 } from '../data/products.js'
 import {
   deleteCategoryFromSupabase,
@@ -12,6 +11,7 @@ import {
   deleteOrderFromSupabaseByCode,
   deleteProductFromSupabase,
   fetchCatalogFromSupabase,
+  getSupabaseClient,
   logCartEventToSupabase,
   logProductViewToSupabase,
   syncCatalogToSupabase,
@@ -19,6 +19,7 @@ import {
   syncDiscountToSupabase,
   syncOrderToSupabase,
   syncProductToSupabase,
+  syncReviewToSupabase,
   syncStoreSettingsToSupabase,
 } from '../lib/supabase.ts'
 import {
@@ -52,6 +53,54 @@ import {
   storeSettings,
 } from './schema.ts'
 
+const LEGACY_SEED_REVIEW_KEYS = new Set([
+  'rohit m.::harban ht100',
+  'arjun s.::harban elite',
+  'karan p.::harban bodytrim',
+  'imran k.::harban titan',
+  'vikram j.::harban pro trim',
+  'nikhil r.::harban nosetrim',
+  'siddharth n.::harban ht100',
+  'ankit v.::harban ht100',
+  'deepak k.::harban ht100',
+  'manish t.::harban ht100',
+  'kunal d.::harban pro trim',
+  'farhan a.::harban pro trim',
+  'saurabh g.::harban pro trim',
+  'prashant b.::harban pro trim',
+  'raghav c.::harban elite',
+  'zaid m.::harban elite',
+  'varun l.::harban elite',
+  'nitin s.::harban elite',
+  'harpreet s.::harban titan',
+  'gaurav p.::harban titan',
+  'chetan r.::harban titan',
+  'yashwant d.::harban titan',
+  'aditya m.::harban bodytrim',
+  'tanmay k.::harban bodytrim',
+  'shubham r.::harban bodytrim',
+  'vivek s.::harban bodytrim',
+  'ashish t.::harban nosetrim',
+  'rohan v.::harban nosetrim',
+  'sameer h.::harban nosetrim',
+  'pranav n.::harban nosetrim',
+  'tarun b.::harban guide combs',
+  'mayank j.::harban guide combs',
+  'ritesh p.::harban guide combs',
+  'akash g.::harban guide combs',
+  'sandeep m.::harban guide combs',
+  'kishore v.::harban steel blade',
+  'nitin a.::harban steel blade',
+  'mohit s.::harban steel blade',
+  'rajesh k.::harban steel blade',
+  'pankaj l.::harban steel blade',
+  'devansh r.::harban groom kit',
+  'sagar k.::harban groom kit',
+  'lakshya m.::harban groom kit',
+  'aarav p.::harban groom kit',
+  'harshil d.::harban groom kit',
+])
+
 let seedPromise: Promise<void> | null = null
 
 export async function seedStorefrontIfEmpty() {
@@ -75,7 +124,7 @@ export async function seedStorefrontIfEmpty() {
           .onConflictDoNothing()
       }
 
-      const existingProds = await db.select().from(products).limit(1)
+      const existingProds = await db.select().from(products)
       if (existingProds.length === 0) {
         await db
           .insert(products)
@@ -86,8 +135,8 @@ export async function seedStorefrontIfEmpty() {
               tagline: p.tagline,
               price: p.price,
               mrp: p.mrp,
-              rating: p.rating,
-              reviewsCount: p.reviews,
+              rating: 0,
+              reviewsCount: 0,
               image: p.image,
               images: p.images || [p.image],
               category: p.category,
@@ -105,16 +154,106 @@ export async function seedStorefrontIfEmpty() {
           .onConflictDoNothing()
       }
 
-      const existingReviews = await db.select().from(reviews).limit(1)
-      if (existingReviews.length === 0) {
-        await db.insert(reviews).values(
-          seedReviews.map((r) => ({
-            authorName: r.n,
-            city: r.c,
-            quote: r.t,
-            productName: r.p,
-            rating: 5,
-          })),
+      // Remove any legacy fake/seeded reviews while keeping genuine customer-submitted reviews
+      const existingReviews = await db
+        .select({
+          id: reviews.id,
+          productId: reviews.productId,
+          authorName: reviews.authorName,
+          productName: reviews.productName,
+          rating: reviews.rating,
+          isApproved: reviews.isApproved,
+        })
+        .from(reviews)
+
+      const legacyReviewIds = existingReviews
+        .filter((r) =>
+          LEGACY_SEED_REVIEW_KEYS.has(
+            `${String(r.authorName || '').trim().toLowerCase()}::${String(r.productName || '').trim().toLowerCase()}`,
+          ),
+        )
+        .map((r) => r.id)
+
+      if (legacyReviewIds.length > 0) {
+        await db.delete(reviews).where(inArray(reviews.id, legacyReviewIds))
+      }
+
+      try {
+        const sb = getSupabaseClient()
+        const { data: sbRevs } = await sb
+          .from('reviews')
+          .select('id,author_name,product_name')
+        const legacySbIds = (sbRevs || [])
+          .filter((r: any) =>
+            LEGACY_SEED_REVIEW_KEYS.has(
+              `${String(r.author_name || '').trim().toLowerCase()}::${String(r.product_name || '').trim().toLowerCase()}`,
+            ),
+          )
+          .map((r: any) => r.id)
+        if (legacySbIds.length > 0) {
+          await sb.from('reviews').delete().in('id', legacySbIds)
+        }
+      } catch {
+        /* Supabase review cleanup best-effort */
+      }
+
+      // Recompute every product's rating & reviewsCount strictly from remaining approved customer reviews
+      const [currentProds, approvedRevs] = await Promise.all([
+        db.select().from(products),
+        db
+          .select({
+            productId: reviews.productId,
+            productName: reviews.productName,
+            rating: reviews.rating,
+          })
+          .from(reviews)
+          .where(eq(reviews.isApproved, true)),
+      ])
+
+      const statsByProdId = new Map<string, { sum: number; count: number }>()
+      for (const r of approvedRevs) {
+        const matched = r.productId
+          ? currentProds.find((p) => p.id === r.productId)
+          : currentProds.find(
+              (p) =>
+                p.name.toLowerCase() === String(r.productName || '').trim().toLowerCase(),
+            )
+        if (!matched) continue
+        const cur = statsByProdId.get(matched.id) ?? { sum: 0, count: 0 }
+        cur.sum += Math.min(5, Math.max(1, Number(r.rating) || 5))
+        cur.count += 1
+        statsByProdId.set(matched.id, cur)
+      }
+
+      const updatedProds: (typeof products.$inferSelect)[] = []
+      for (const p of currentProds) {
+        const st = statsByProdId.get(p.id)
+        const nextCount = st ? st.count : 0
+        const nextRating =
+          st && st.count > 0 ? Math.round((st.sum / st.count) * 10) / 10 : 0
+        if (
+          Number(p.reviewsCount ?? 0) !== nextCount ||
+          Math.abs(Number(p.rating ?? 0) - nextRating) > 0.001
+        ) {
+          const rows = await db
+            .update(products)
+            .set({
+              reviewsCount: nextCount,
+              rating: nextRating,
+              updatedAt: new Date(),
+            })
+            .where(eq(products.id, p.id))
+            .returning()
+          if (rows[0]) updatedProds.push(rows[0])
+        }
+      }
+
+      if (updatedProds.length > 0) {
+        await Promise.allSettled(
+          updatedProds.map((p) => {
+            const s = serializeProduct(p)
+            return syncProductToSupabase({ ...s, badge: s.badge ?? null })
+          }),
         )
       }
 
@@ -441,7 +580,7 @@ export async function getStorefrontData(includeInactive = false) {
       const [catRows, prodRows, revRows, faqRows] = await Promise.all([
         db.select().from(categories).orderBy(asc(categories.sortOrder), asc(categories.id)),
         db.select().from(products).orderBy(asc(products.sortOrder), asc(products.id)),
-        db.select().from(reviews).orderBy(asc(reviews.id)),
+        db.select().from(reviews).orderBy(desc(reviews.id)),
         db.select().from(faqs).orderBy(asc(faqs.sortOrder)),
       ])
 
@@ -461,17 +600,24 @@ export async function getStorefrontData(includeInactive = false) {
           .map(serializeProduct),
         testimonials: revRows
           .filter((r) => includeInactive || r.isApproved !== false)
-          .map((r) => ({
-            id: r.id,
-            productId: r.productId ?? null,
-            n: r.authorName,
-            c: r.city,
-            t: r.quote,
-            p: r.productName,
-            rating: r.rating,
-            isApproved: r.isApproved !== false,
-            createdAt: r.createdAt ? r.createdAt.getTime() : Date.now(),
-          })),
+          .map((r) => {
+            const matchedProd = r.productId
+              ? prodRows.find((p) => p.id === r.productId)
+              : prodRows.find(
+                  (p) => p.name.toLowerCase() === String(r.productName || '').toLowerCase(),
+                )
+            return {
+              id: r.id,
+              productId: r.productId ?? matchedProd?.id ?? null,
+              n: r.authorName,
+              c: r.city,
+              t: r.quote,
+              p: r.productName,
+              rating: r.rating,
+              isApproved: r.isApproved !== false,
+              createdAt: r.createdAt ? r.createdAt.getTime() : Date.now(),
+            }
+          }),
         faqs: faqRows.map((f) => ({
           q: f.question,
           a: f.answer,
@@ -522,17 +668,7 @@ export async function getStorefrontData(includeInactive = false) {
               isFeatured: Boolean(p.isFeatured),
               updatedAt: Date.now(),
             })),
-          testimonials: seedReviews.map((r, idx) => ({
-            id: idx + 1,
-            productId: null,
-            n: r.n,
-            c: r.c,
-            t: r.t,
-            p: r.p,
-            rating: 5,
-            isApproved: true,
-            createdAt: Date.now(),
-          })),
+          testimonials: [],
           faqs: seedFaqs,
           marqueeStats,
         }
@@ -571,17 +707,7 @@ export async function getStorefrontData(includeInactive = false) {
         isFeatured: false,
         updatedAt: Date.now(),
       })),
-      testimonials: seedReviews.map((r, idx) => ({
-        id: idx + 1,
-        productId: null,
-        n: r.n,
-        c: r.c,
-        t: r.t,
-        p: r.p,
-        rating: 5,
-        isApproved: true,
-        createdAt: Date.now(),
-      })),
+      testimonials: [],
       faqs: seedFaqs,
       marqueeStats,
     }
@@ -1573,6 +1699,111 @@ export async function updateOrderAdminInDb(
   }
 }
 
+export async function deleteOrderAdminInDb(
+  orderCode: string,
+  actorEmail?: string,
+) {
+  try {
+    const clean = orderCode.trim().replace(/^#+/, '').toUpperCase()
+    if (!clean) {
+      throw new Error('Order code is required.')
+    }
+
+    const txRes = await db.transaction(async (tx) => {
+      const existingRows = await tx
+        .select()
+        .from(orders)
+        .where(eq(orders.orderCode, clean))
+        .limit(1)
+      const existing = existingRows[0]
+      if (!existing) return null
+
+      const currentStatus = deriveWorkflowStatus(existing)
+      const items = await tx
+        .select()
+        .from(orderItems)
+        .where(eq(orderItems.orderId, existing.id))
+
+      const updatedProductsToSync: (typeof products.$inferSelect)[] = []
+
+      // Restock items cleanly if this fake/testing order was not already cancelled & restocked
+      if (!existing.cancelled && currentStatus !== 'cancelled') {
+        const existingRestock = await tx
+          .select()
+          .from(inventoryLogs)
+          .where(
+            and(
+              eq(inventoryLogs.referenceId, existing.orderCode),
+              inArray(inventoryLogs.reason, [
+                'order_cancelled_restock',
+                'order_deleted_restock',
+              ]),
+            ),
+          )
+          .limit(1)
+
+        if (existingRestock.length === 0) {
+          for (const item of items) {
+            const restocked = await tx
+              .update(products)
+              .set({ stock: sql`${products.stock} + ${item.qty}`, updatedAt: new Date() })
+              .where(eq(products.id, item.productId))
+              .returning()
+            if (restocked[0]) {
+              await tx.insert(inventoryLogs).values({
+                productId: restocked[0].id,
+                productName: restocked[0].name,
+                variantSku: item.sku || restocked[0].sku || '',
+                previousStock: restocked[0].stock - item.qty,
+                changeQty: item.qty,
+                newStock: restocked[0].stock,
+                reason: 'order_deleted_restock',
+                referenceId: existing.orderCode,
+                actorEmail: actorEmail ?? null,
+              })
+              updatedProductsToSync.push(restocked[0])
+            }
+          }
+        }
+      }
+
+      // Clean unlinked telemetry/attribution rows referencing this order code
+      await Promise.all([
+        tx.delete(cartEvents).where(eq(cartEvents.orderCode, existing.orderCode)),
+        tx.delete(checkoutEvents).where(eq(checkoutEvents.orderCode, existing.orderCode)),
+        tx
+          .delete(marketingAttributions)
+          .where(eq(marketingAttributions.orderCode, existing.orderCode)),
+      ])
+
+      // Cascade deletes order_items, fulfillments, and payments via FK onDelete: 'cascade'
+      await tx.delete(orders).where(eq(orders.id, existing.id))
+
+      return {
+        deletedOrderCode: existing.orderCode,
+        updatedProductsToSync,
+      }
+    })
+
+    if (!txRes) return null
+
+    await Promise.all([
+      ...txRes.updatedProductsToSync.map((p) => {
+        const s = serializeProduct(p)
+        return syncProductToSupabase({ ...s, badge: s.badge ?? null })
+      }),
+      deleteOrderFromSupabaseByCode(txRes.deletedOrderCode),
+    ])
+
+    return { orderCode: txRes.deletedOrderCode }
+  } catch (error) {
+    console.error('Database deleteOrderAdminInDb failed:', error)
+    throw error instanceof Error
+      ? error
+      : new Error('Unable to delete order.', { cause: error })
+  }
+}
+
 export async function upsertProductInDb(
   input: {
     id: string
@@ -2446,4 +2677,173 @@ export async function upsertStoreSettingsInDb(
   }
 }
 
+export async function getReviewsFromDb(productId?: string | null) {
+  await seedStorefrontIfEmpty()
+  const [prodRows, revRows] = await Promise.all([
+    db.select().from(products),
+    db.select().from(reviews).where(eq(reviews.isApproved, true)).orderBy(desc(reviews.id)),
+  ])
+  const cleanPid = productId ? String(productId).trim() : null
+  const targetProd = cleanPid ? prodRows.find((p) => p.id === cleanPid) : null
 
+  return revRows
+    .map((r) => {
+      const matchedProd = r.productId
+        ? prodRows.find((p) => p.id === r.productId)
+        : prodRows.find(
+            (p) => p.name.toLowerCase() === String(r.productName || '').toLowerCase(),
+          )
+      return {
+        id: r.id,
+        productId: r.productId ?? matchedProd?.id ?? null,
+        n: r.authorName,
+        c: r.city,
+        t: r.quote,
+        p: r.productName,
+        rating: r.rating,
+        isApproved: r.isApproved !== false,
+        createdAt: r.createdAt ? r.createdAt.getTime() : Date.now(),
+      }
+    })
+    .filter((r) => {
+      if (!cleanPid) return true
+      if (r.productId === cleanPid) return true
+      if (targetProd && r.p.toLowerCase() === targetProd.name.toLowerCase()) return true
+      return false
+    })
+}
+
+export async function addCustomerReviewInDb(input: {
+  productId?: string | null
+  productName?: string | null
+  authorName: string
+  city?: string | null
+  rating: number
+  quote: string
+}) {
+  await seedStorefrontIfEmpty()
+
+  const cleanName = String(input.authorName || '').trim().slice(0, 60)
+  const cleanCity = String(input.city || '').trim().slice(0, 50) || 'India'
+  const cleanQuote = String(input.quote || '').trim().slice(0, 600)
+  const cleanRating = Math.min(5, Math.max(1, Math.round(Number(input.rating) || 5)))
+
+  if (cleanName.length < 2) {
+    throw new Error('Please enter your name (at least 2 characters).')
+  }
+  if (cleanQuote.length < 5) {
+    throw new Error('Please write a short review (at least 5 characters).')
+  }
+
+  const reqProdId = input.productId ? String(input.productId).trim() : ''
+  const reqProdName = input.productName ? String(input.productName).trim() : ''
+
+  const result = await db.transaction(async (tx) => {
+    const allProds = await tx.select().from(products)
+    const matchedProd =
+      (reqProdId ? allProds.find((p) => p.id === reqProdId) : null) ||
+      (reqProdName
+        ? allProds.find((p) => p.name.toLowerCase() === reqProdName.toLowerCase())
+        : null) ||
+      null
+
+    const finalProductId = matchedProd?.id ?? (reqProdId || null)
+    const finalProductName = matchedProd?.name ?? (reqProdName || 'HARBAN Grooming')
+
+    const inserted = await tx
+      .insert(reviews)
+      .values({
+        productId: finalProductId,
+        authorName: cleanName,
+        city: cleanCity,
+        quote: cleanQuote,
+        productName: finalProductName,
+        rating: cleanRating,
+        isApproved: true,
+      })
+      .returning()
+
+    const row = inserted[0]
+    let updatedProd: typeof products.$inferSelect | null = null
+
+    if (matchedProd) {
+      const approvedRows = await tx
+        .select({
+          productId: reviews.productId,
+          productName: reviews.productName,
+          rating: reviews.rating,
+        })
+        .from(reviews)
+        .where(eq(reviews.isApproved, true))
+
+      const matching = approvedRows.filter(
+        (r) =>
+          (r.productId && r.productId === matchedProd.id) ||
+          String(r.productName || '').trim().toLowerCase() ===
+            matchedProd.name.trim().toLowerCase(),
+      )
+      const nextCount = matching.length
+      const nextRating =
+        nextCount > 0
+          ? Math.round(
+              (matching.reduce(
+                (s, r) => s + Math.min(5, Math.max(1, Number(r.rating) || 5)),
+                0,
+              ) /
+                nextCount) *
+                10,
+            ) / 10
+          : 0
+
+      const updatedRows = await tx
+        .update(products)
+        .set({
+          reviewsCount: nextCount,
+          rating: Math.min(5, Math.max(0, nextRating)),
+          updatedAt: new Date(),
+        })
+        .where(eq(products.id, matchedProd.id))
+        .returning()
+      updatedProd = updatedRows[0] ?? null
+    }
+
+    return { row, updatedProd }
+  })
+
+  const serializedReview = {
+    id: result.row.id,
+    productId: result.row.productId ?? null,
+    n: result.row.authorName,
+    c: result.row.city,
+    t: result.row.quote,
+    p: result.row.productName,
+    rating: result.row.rating,
+    isApproved: result.row.isApproved !== false,
+    createdAt: result.row.createdAt ? result.row.createdAt.getTime() : Date.now(),
+  }
+
+  const serializedProduct = result.updatedProd
+    ? serializeProduct(result.updatedProd)
+    : null
+
+  void syncReviewToSupabase({
+    productId: serializedReview.productId,
+    productName: serializedReview.p,
+    authorName: serializedReview.n,
+    city: serializedReview.c,
+    rating: serializedReview.rating,
+    quote: serializedReview.t,
+    isApproved: serializedReview.isApproved,
+  })
+  if (serializedProduct) {
+    void syncProductToSupabase({
+      ...serializedProduct,
+      badge: serializedProduct.badge ?? null,
+    })
+  }
+
+  return {
+    review: serializedReview,
+    product: serializedProduct,
+  }
+}

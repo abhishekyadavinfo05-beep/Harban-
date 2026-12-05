@@ -23,7 +23,9 @@ import {
   Phone,
   Plus,
   Printer,
+  RefreshCw,
   Search,
+  ShieldCheck,
   ShoppingCart,
   SlidersHorizontal,
   Trash2,
@@ -281,6 +283,14 @@ export default function AdminOrdersSection({
   externalCreateTrigger = 0,
   onCreateOrder,
   onUpdateOrder,
+  onDeleteOrder,
+  onCheckIthinkRates,
+  onDispatchIthink,
+  onSyncIthink,
+  onGetIthinkLabel,
+  onCancelIthinkShipment,
+  ithinkSettings,
+  ithinkIntegration,
   onReload,
   pushToast,
 }) {
@@ -314,7 +324,19 @@ export default function AdminOrdersSection({
   const [actionError, setActionError] = useState('')
   const [cancelModalOrder, setCancelModalOrder] = useState(null)
   const [cancelReason, setCancelReason] = useState('')
+  const [deleteConfirmTarget, setDeleteConfirmTarget] = useState(null)
   const [invoiceOrder, setInvoiceOrder] = useState(null)
+
+  const [ithinkLogistics, setIthinkLogistics] = useState('')
+  const [ithinkMode, setIthinkMode] = useState('surface')
+  const [ithinkWeightGrams, setIthinkWeightGrams] = useState('450')
+  const [ithinkCodVerified, setIthinkCodVerified] = useState(false)
+  const [ithinkRates, setIthinkRates] = useState([])
+  const [ithinkTrackingData, setIthinkTrackingData] = useState(null)
+  const [ithinkLabelUrl, setIthinkLabelUrl] = useState('')
+  const [ithinkBusy, setIthinkBusy] = useState(false)
+  const [ithinkError, setIthinkError] = useState('')
+  const [ithinkCancelArm, setIthinkCancelArm] = useState(false)
 
   const [createModalOpen, setCreateModalOpen] = useState(false)
   const [createForm, setCreateForm] = useState({
@@ -366,8 +388,17 @@ export default function AdminOrdersSection({
       setInternalNotes(activeOrder.internalNotes || '')
       setPaymentStatusDraft(activeOrder.paymentStatus || 'pending')
       setActionError('')
+      setIthinkLogistics(ithinkSettings?.preferredLogistics || 'Delhivery')
+      setIthinkMode(ithinkSettings?.shippingMode === 'air' ? 'air' : 'surface')
+      setIthinkWeightGrams(String(ithinkSettings?.defaultWeightGrams || 450))
+      setIthinkCodVerified(false)
+      setIthinkRates([])
+      setIthinkTrackingData(null)
+      setIthinkLabelUrl('')
+      setIthinkError('')
+      setIthinkCancelArm(false)
     }
-  }, [activeOrder])
+  }, [activeOrder, ithinkSettings])
 
   const counts = useMemo(() => {
     const map = {
@@ -568,6 +599,49 @@ export default function AdminOrdersSection({
     if (ok) {
       setCancelModalOrder(null)
       setCancelReason('')
+    }
+  }
+
+  const handleConfirmDelete = async () => {
+    if (!deleteConfirmTarget || !onDeleteOrder || actionBusy) return
+    const targetCodes = deleteConfirmTarget.codes || []
+    const fromDetail = Boolean(deleteConfirmTarget.fromDetail)
+    if (targetCodes.length === 0) {
+      setDeleteConfirmTarget(null)
+      return
+    }
+    setActionBusy(true)
+    setActionError('')
+    const deletedCodes = []
+    let lastErr = ''
+    try {
+      for (const code of targetCodes) {
+        try {
+          await onDeleteOrder(code, { silent: true })
+          deletedCodes.push(code)
+        } catch (err) {
+          lastErr = err?.message || `Failed to delete order #${code}`
+        }
+      }
+      if (deletedCodes.length > 0) {
+        const deletedSet = new Set(deletedCodes)
+        setSelectedIds((prev) => prev.filter((id) => !deletedSet.has(id)))
+        pushToast(
+          deletedCodes.length === 1
+            ? `Order #${deletedCodes[0]} deleted`
+            : `Deleted ${deletedCodes.length} order(s)`,
+        )
+        setDeleteConfirmTarget(null)
+        await onReload()
+        if (fromDetail) {
+          onCloseOrder?.()
+        }
+      } else if (lastErr) {
+        setActionError(lastErr)
+        pushToast(lastErr)
+      }
+    } finally {
+      setActionBusy(false)
     }
   }
 
@@ -839,6 +913,56 @@ export default function AdminOrdersSection({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {deleteConfirmTarget && (
+        <div className="fixed inset-0 z-[85] grid place-items-center p-4">
+          <div
+            className="absolute inset-0 bg-black/50 backdrop-blur-xs"
+            onClick={() => {
+              if (!actionBusy) setDeleteConfirmTarget(null)
+            }}
+          />
+          <div className="relative bg-white rounded-[18px] border border-[#E2E4E8] max-w-md w-full p-5 space-y-4 shadow-xl">
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-xl bg-[#FFE4E6] text-[#E11D48] grid place-items-center shrink-0">
+                <Trash2 size={17} />
+              </div>
+              <div>
+                <h3 className="font-display font-bold text-[16px] text-[#111315]">
+                  {deleteConfirmTarget.codes.length === 1
+                    ? `Delete Order #${deleteConfirmTarget.codes[0]}?`
+                    : `Delete ${deleteConfirmTarget.codes.length} selected orders?`}
+                </h3>
+                <p className="text-[12.5px] text-[#6B7078] mt-1">
+                  This permanently removes the fake or testing order record from your store database and restores stock if it wasn&apos;t already cancelled.
+                </p>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={() => setDeleteConfirmTarget(null)}
+                className="px-4 py-2 text-[12.5px] font-semibold text-[#6B7280] hover:bg-[#F3F4F6] disabled:opacity-50 rounded-xl cursor-pointer whitespace-nowrap"
+              >
+                Keep
+              </button>
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={handleConfirmDelete}
+                className="px-4 py-2 text-[12.5px] font-semibold bg-[#E11D48] hover:bg-[#BE123C] disabled:opacity-50 text-white rounded-xl cursor-pointer whitespace-nowrap"
+              >
+                {actionBusy
+                  ? 'Deleting...'
+                  : deleteConfirmTarget.codes.length === 1
+                    ? 'Delete Order'
+                    : `Delete ${deleteConfirmTarget.codes.length} Orders`}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -1557,6 +1681,21 @@ export default function AdminOrdersSection({
             >
               <Download size={14} className="text-[#4B5563]" /> Download HTML
             </button>
+            {onDeleteOrder && (
+              <button
+                type="button"
+                disabled={actionBusy}
+                onClick={() =>
+                  setDeleteConfirmTarget({
+                    codes: [activeOrder.id],
+                    fromDetail: true,
+                  })
+                }
+                className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold bg-white border border-[#FECDD3] hover:bg-[#FFF5F6] text-[#E11D48] px-3.5 py-2 rounded-xl shadow-2xs cursor-pointer whitespace-nowrap disabled:opacity-50"
+              >
+                <Trash2 size={14} /> Delete
+              </button>
+            )}
 
             <div className="inline-flex items-center rounded-xl border border-[#E5E7EB] bg-white overflow-hidden shadow-2xs">
               <button
@@ -2044,10 +2183,386 @@ export default function AdminOrdersSection({
             </div>
 
             {/* Courier & AWB Tracking Card */}
-            <div className="bg-white rounded-[18px] border border-[#E2E4E8] shadow-2xs p-4 space-y-3">
-              <h3 className="font-display font-bold text-[13.5px] text-[#111315] flex items-center gap-1.5">
-                <Truck size={14} className="text-[#111315]" /> Courier &amp; AWB Tracking
-              </h3>
+            <div className="bg-white rounded-[18px] border border-[#E2E4E8] shadow-2xs p-4 space-y-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="font-display font-bold text-[13.5px] text-[#111315] flex items-center gap-1.5">
+                  <Truck size={14} className="text-[#111315]" /> Courier &amp; AWB Tracking
+                </h3>
+                <span
+                  className={`text-[10.5px] font-semibold px-2 py-0.5 rounded-full ${
+                    ithinkIntegration?.configured
+                      ? 'bg-[#DCFCE7] text-[#15803D]'
+                      : 'bg-amber-50 text-amber-700 border border-amber-200'
+                  }`}
+                >
+                  {ithinkIntegration?.configured ? 'iThink Ready' : 'Setup Needed'}
+                </span>
+              </div>
+
+              {/* iThink Logistics One-Click Dispatch & Tracking */}
+              {!activeOrder.cancelled && (
+                <div className="bg-[#F7F8FA] border border-[#E2E4E8] rounded-xl p-3 space-y-2.5 text-[12px]">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-[#111315]">
+                      iThink Logistics Dispatch
+                    </span>
+                    <span className="text-[11px] text-[#6B7078]">
+                      {ithinkSettings?.environment === 'staging' ? 'Staging' : 'Live API v3'}
+                    </span>
+                  </div>
+
+                  {!activeOrder.trackingNumber ? (
+                    <>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[10.5px] font-medium text-[#6B7078] mb-0.5">
+                            Courier
+                          </label>
+                          <select
+                            value={ithinkLogistics}
+                            onChange={(e) => setIthinkLogistics(e.target.value)}
+                            className="w-full bg-white border border-[#E2E4E8] rounded-lg px-2 py-1.5 text-[11.5px] outline-none focus:border-[#16181A]"
+                          >
+                            <option value="Delhivery">Delhivery</option>
+                            <option value="Blue Dart">Blue Dart</option>
+                            <option value="Auto">Auto (Best Rate)</option>
+                            <option value="Xpressbees">Xpressbees</option>
+                            <option value="Ekart">Ekart</option>
+                            <option value="Ecom Express">Ecom Express</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[10.5px] font-medium text-[#6B7078] mb-0.5">
+                            Mode &amp; Weight (g)
+                          </label>
+                          <div className="flex gap-1">
+                            <select
+                              value={ithinkMode}
+                              onChange={(e) => setIthinkMode(e.target.value)}
+                              className="bg-white border border-[#E2E4E8] rounded-lg px-1.5 py-1.5 text-[11px] outline-none focus:border-[#16181A]"
+                            >
+                              <option value="surface">Surface</option>
+                              <option value="air">Air</option>
+                            </select>
+                            <input
+                              type="number"
+                              min="50"
+                              value={ithinkWeightGrams}
+                              onChange={(e) => setIthinkWeightGrams(e.target.value)}
+                              className="w-full bg-white border border-[#E2E4E8] rounded-lg px-2 py-1.5 text-[11.5px] tabular-nums outline-none focus:border-[#16181A]"
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      {(() => {
+                        const isPaidOrd =
+                          String(activeOrder.paymentStatus || '').toLowerCase() === 'paid'
+                        const isCodOrd =
+                          !isPaidOrd &&
+                          (String(activeOrder.paymentMethod || '').toLowerCase().includes('cod') ||
+                            String(activeOrder.paymentMethod || '').toLowerCase().includes('cash') ||
+                            String(activeOrder.paymentStatus || '').toLowerCase() === 'pending')
+                        const needsCodGuard =
+                          isCodOrd && ithinkSettings?.requireCodVerifyBeforeDispatch !== false
+                        if (!needsCodGuard) return null
+
+                        const phoneDigits = String(
+                          activeOrder.shippingAddress?.phone || activeOrder.phone || '',
+                        )
+                          .replace(/\D/g, '')
+                          .slice(-10)
+                        const waText = encodeURIComponent(
+                          `Namaste ${activeOrder.customerName || ''}, HARBAN se aapka COD order #${activeOrder.id} (Rs.${Math.round(Number(activeOrder.total) || 0)}) confirm karne ke liye message hai. Kya hum aaj dispatch karein?`,
+                        )
+                        const waUrl =
+                          phoneDigits.length === 10
+                            ? `https://wa.me/91${phoneDigits}?text=${waText}`
+                            : ''
+
+                        return (
+                          <div className="bg-amber-50/90 border border-amber-200 rounded-lg p-2.5 space-y-1.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-900">
+                                <ShieldCheck size={12} /> Anti-RTO COD Verification
+                              </span>
+                              {waUrl && (
+                                <a
+                                  href={waUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-[11px] font-semibold text-[#15803D] hover:underline"
+                                >
+                                  WhatsApp Customer ↗
+                                </a>
+                              )}
+                            </div>
+                            <label className="flex items-start gap-2 cursor-pointer text-[11.5px] text-amber-950">
+                              <input
+                                type="checkbox"
+                                checked={ithinkCodVerified}
+                                onChange={(e) => setIthinkCodVerified(e.target.checked)}
+                                className="mt-0.5 rounded border-amber-400"
+                              />
+                              <span>
+                                Customer confirmed COD order via Call / WhatsApp
+                              </span>
+                            </label>
+                          </div>
+                        )
+                      })()}
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          disabled={ithinkBusy || !onCheckIthinkRates}
+                          onClick={async () => {
+                            if (!onCheckIthinkRates) return
+                            setIthinkBusy(true)
+                            setIthinkError('')
+                            try {
+                              const res = await onCheckIthinkRates(activeOrder.id, {
+                                weightGrams: Number(ithinkWeightGrams) || 450,
+                              })
+                              setIthinkRates(Array.isArray(res?.rates) ? res.rates : [])
+                              if (!res?.rates?.length) {
+                                setIthinkError('No serviceable rates returned for this pincode.')
+                              }
+                            } catch (err) {
+                              setIthinkError(
+                                err instanceof Error ? err.message : 'Rate check failed.',
+                              )
+                            } finally {
+                              setIthinkBusy(false)
+                            }
+                          }}
+                          className="bg-white border border-[#E2E4E8] hover:bg-[#F1F2F4] disabled:opacity-50 text-[#111315] text-[11.5px] font-semibold px-3 py-2 rounded-xl cursor-pointer"
+                        >
+                          {ithinkBusy ? 'Working...' : 'Check Rates'}
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={ithinkBusy || !onDispatchIthink}
+                          onClick={async () => {
+                            if (!onDispatchIthink) return
+                            setIthinkBusy(true)
+                            setIthinkError('')
+                            try {
+                              const res = await onDispatchIthink(activeOrder.id, {
+                                logistics: ithinkLogistics,
+                                shippingMode: ithinkMode,
+                                weightGrams: Number(ithinkWeightGrams) || 450,
+                                codVerified: ithinkCodVerified,
+                              })
+                              if (res?.shipment) {
+                                setCourierPartner(res.shipment.courierPartner || '')
+                                setTrackingNumber(res.shipment.waybill || '')
+                                setTrackingUrl(res.shipment.trackingUrl || '')
+                              }
+                              await onReload?.()
+                            } catch (err) {
+                              setIthinkError(
+                                err instanceof Error ? err.message : 'Dispatch failed.',
+                              )
+                            } finally {
+                              setIthinkBusy(false)
+                            }
+                          }}
+                          className="bg-[#16181A] hover:bg-[#272A2E] disabled:opacity-50 text-white text-[11.5px] font-semibold px-3 py-2 rounded-xl cursor-pointer"
+                        >
+                          {ithinkBusy ? 'Booking...' : 'Ship & Get AWB'}
+                        </button>
+                      </div>
+
+                      {ithinkRates.length > 0 && (
+                        <div className="bg-white border border-[#E2E4E8] rounded-lg divide-y divide-[#F0F1F3] max-h-40 overflow-y-auto">
+                          {ithinkRates.map((r, idx) => (
+                            <button
+                              key={`${r.logistics}-${idx}`}
+                              type="button"
+                              onClick={() => {
+                                setIthinkLogistics(r.logistics)
+                                if (r.serviceType.toLowerCase().includes('air')) {
+                                  setIthinkMode('air')
+                                } else {
+                                  setIthinkMode('surface')
+                                }
+                              }}
+                              className="w-full px-2.5 py-2 flex items-center justify-between gap-2 text-left hover:bg-[#F7F8FA] cursor-pointer"
+                            >
+                              <div>
+                                <p className="font-semibold text-[11.5px] text-[#111315]">
+                                  {r.logistics}
+                                </p>
+                                <p className="text-[10.5px] text-[#6B7078]">
+                                  {r.serviceType}
+                                  {r.estimatedDays ? ` · ${r.estimatedDays}d` : ''}
+                                </p>
+                              </div>
+                              <span className="font-bold text-[12px] text-[#111315] tabular-nums">
+                                ₹{Math.round(r.rate)}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <div className="space-y-2">
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          disabled={ithinkBusy || !onSyncIthink}
+                          onClick={async () => {
+                            if (!onSyncIthink) return
+                            setIthinkBusy(true)
+                            setIthinkError('')
+                            try {
+                              const res = await onSyncIthink(activeOrder.id, {
+                                awb: activeOrder.trackingNumber,
+                              })
+                              setIthinkTrackingData(res?.tracking || null)
+                              await onReload?.()
+                            } catch (err) {
+                              setIthinkError(
+                                err instanceof Error ? err.message : 'Sync failed.',
+                              )
+                            } finally {
+                              setIthinkBusy(false)
+                            }
+                          }}
+                          className="inline-flex items-center justify-center gap-1 bg-white border border-[#E2E4E8] hover:bg-[#F1F2F4] disabled:opacity-50 text-[#111315] text-[11.5px] font-semibold px-2.5 py-2 rounded-xl cursor-pointer"
+                        >
+                          <RefreshCw size={11} className={ithinkBusy ? 'animate-spin' : ''} />
+                          Sync Track
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={ithinkBusy || !onGetIthinkLabel}
+                          onClick={async () => {
+                            if (!onGetIthinkLabel) return
+                            setIthinkBusy(true)
+                            setIthinkError('')
+                            try {
+                              const res = await onGetIthinkLabel(activeOrder.id, {
+                                awb: activeOrder.trackingNumber,
+                              })
+                              if (res?.labelUrl) {
+                                setIthinkLabelUrl(res.labelUrl)
+                                pushToast?.('Shipping label ready below')
+                              }
+                            } catch (err) {
+                              setIthinkError(
+                                err instanceof Error ? err.message : 'Label fetch failed.',
+                              )
+                            } finally {
+                              setIthinkBusy(false)
+                            }
+                          }}
+                          className="inline-flex items-center justify-center gap-1 bg-white border border-[#E2E4E8] hover:bg-[#F1F2F4] disabled:opacity-50 text-[#111315] text-[11.5px] font-semibold px-2.5 py-2 rounded-xl cursor-pointer"
+                        >
+                          <Printer size={11} /> Get Label
+                        </button>
+                      </div>
+
+                      {ithinkLabelUrl && (
+                        <a
+                          href={ithinkLabelUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="w-full inline-flex items-center justify-center gap-1.5 bg-[#DCFCE7] hover:bg-[#BBF7D0] text-[#15803D] border border-[#BBF7D0] text-[11.5px] font-semibold px-3 py-2 rounded-xl"
+                        >
+                          <ExternalLink size={12} /> Open / Print Shipping Label (PDF)
+                        </a>
+                      )}
+
+                      {ithinkTrackingData && (
+                        <div className="bg-white border border-[#E2E4E8] rounded-lg p-2.5 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-[11.5px] text-[#111315]">
+                              {ithinkTrackingData.currentStatus}
+                            </span>
+                            {ithinkTrackingData.latestLocation && (
+                              <span className="text-[10.5px] text-[#6B7078]">
+                                {ithinkTrackingData.latestLocation}
+                              </span>
+                            )}
+                          </div>
+                          {Array.isArray(ithinkTrackingData.scans) &&
+                            ithinkTrackingData.scans.length > 0 && (
+                              <div className="max-h-28 overflow-y-auto space-y-1 border-t border-[#F0F1F3] pt-1.5">
+                                {ithinkTrackingData.scans.slice(-4).reverse().map((s, i) => (
+                                  <div key={i} className="text-[10.5px] text-[#4B5563]">
+                                    <span className="font-medium text-[#111315]">{s.status}</span>
+                                    {s.location ? ` · ${s.location}` : ''}
+                                    {s.date ? ` (${s.date})` : ''}
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                        </div>
+                      )}
+
+                      {!ithinkCancelArm ? (
+                        <button
+                          type="button"
+                          disabled={ithinkBusy || !onCancelIthinkShipment}
+                          onClick={() => setIthinkCancelArm(true)}
+                          className="w-full text-[11px] font-semibold text-red-600 hover:text-red-700 py-1 cursor-pointer text-center"
+                        >
+                          Cancel AWB Shipment
+                        </button>
+                      ) : (
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={ithinkBusy}
+                            onClick={async () => {
+                              if (!onCancelIthinkShipment) return
+                              setIthinkBusy(true)
+                              setIthinkError('')
+                              try {
+                                await onCancelIthinkShipment(activeOrder.id, {
+                                  awb: activeOrder.trackingNumber,
+                                })
+                                setTrackingNumber('')
+                                setTrackingUrl('')
+                                setIthinkCancelArm(false)
+                                await onReload?.()
+                              } catch (err) {
+                                setIthinkError(
+                                  err instanceof Error ? err.message : 'Cancel failed.',
+                                )
+                              } finally {
+                                setIthinkBusy(false)
+                              }
+                            }}
+                            className="flex-1 bg-red-600 hover:bg-red-700 text-white text-[11px] font-semibold py-1.5 rounded-lg cursor-pointer"
+                          >
+                            Confirm Cancel AWB
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setIthinkCancelArm(false)}
+                            className="px-2.5 py-1.5 bg-white border border-[#E2E4E8] text-[#4B5563] text-[11px] font-semibold rounded-lg cursor-pointer"
+                          >
+                            Keep
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {ithinkError && (
+                    <p className="text-[11px] text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5">
+                      {ithinkError}
+                    </p>
+                  )}
+                </div>
+              )}
+
               <div className="space-y-2.5 text-[12.5px]">
                 <div>
                   <label className="block text-[11px] font-medium text-[#6B7078] mb-1">
@@ -2061,6 +2576,8 @@ export default function AdminOrdersSection({
                     className="w-full bg-[#F7F8FA] border border-[#E2E4E8] rounded-xl px-3 py-2 outline-none focus:border-[#16181A]"
                   />
                   <datalist id="harban-couriers">
+                    <option value="iThink Logistics · Delhivery" />
+                    <option value="iThink Logistics · Blue Dart" />
                     <option value="Delhivery" />
                     <option value="Blue Dart" />
                     <option value="DTDC" />
@@ -2107,7 +2624,7 @@ export default function AdminOrdersSection({
                 }
                 className="w-full bg-[#16181A] hover:bg-[#272A2E] disabled:opacity-50 text-white text-[12px] font-semibold px-4 py-2 rounded-xl cursor-pointer"
               >
-                Save Tracking
+                Save Manual Tracking
               </button>
             </div>
           </aside>
@@ -2395,10 +2912,25 @@ export default function AdminOrdersSection({
               <button
                 type="button"
                 onClick={() => handleExportCsv(true)}
-                className="px-2.5 py-1 bg-white border border-[#E5E7EB] hover:bg-[#F9FAFB] rounded-lg font-semibold text-[#111827] cursor-pointer"
+                className="px-2.5 py-1 bg-white border border-[#E5E7EB] hover:bg-[#F9FAFB] rounded-lg font-semibold text-[#111827] cursor-pointer whitespace-nowrap"
               >
                 Export Selected
               </button>
+              {onDeleteOrder && (
+                <button
+                  type="button"
+                  disabled={actionBusy}
+                  onClick={() =>
+                    setDeleteConfirmTarget({
+                      codes: [...selectedIds],
+                      fromDetail: false,
+                    })
+                  }
+                  className="inline-flex items-center gap-1 px-2.5 py-1 bg-white border border-[#FECDD3] hover:bg-[#FFF5F6] rounded-lg font-semibold text-[#E11D48] cursor-pointer whitespace-nowrap disabled:opacity-50"
+                >
+                  <Trash2 size={12} /> Delete Selected
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setSelectedIds([])}
@@ -2594,6 +3126,22 @@ export default function AdminOrdersSection({
                           >
                             <Printer size={13} />
                           </button>
+                          {onDeleteOrder && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setDeleteConfirmTarget({
+                                  codes: [order.id],
+                                  fromDetail: false,
+                                })
+                              }
+                              title="Delete order"
+                              aria-label={`Delete order #${order.id}`}
+                              className="w-7 h-7 rounded-lg border border-[#FECDD3] hover:bg-[#FFF5F6] grid place-items-center text-[#E11D48] cursor-pointer"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
