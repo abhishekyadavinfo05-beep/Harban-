@@ -643,6 +643,22 @@ const STUDIO_GREY_URL_MAP: Record<string, string> = {
   '/images/philips-bt3435-4.jpg': '/images/philips-bt3435-4.jpg?v=hd2',
 }
 
+function toNeutralGreyImageUrl(url: string): string {
+  const mapped = STUDIO_GREY_URL_MAP[url] || url
+  if (
+    mapped.startsWith('/images/') &&
+    !mapped.startsWith('/images/banner-') &&
+    !mapped.startsWith('/images/hero-') &&
+    !mapped.includes('-life.jpg')
+  ) {
+    const base = mapped.split('?')[0]
+    if (base.endsWith('.jpg')) {
+      return `${base}?v=ng3`
+    }
+  }
+  return mapped
+}
+
 async function migrateStudioGreyBackdropImagesOnce(): Promise<void> {
   if (studioGreyMigrationDone) return
   studioGreyMigrationDone = true
@@ -654,8 +670,8 @@ async function migrateStudioGreyBackdropImagesOnce(): Promise<void> {
 
     for (const p of prodRows) {
       const origList = Array.isArray(p.images) && p.images.length > 0 ? p.images : [p.image]
-      const nextList = origList.map((u) => STUDIO_GREY_URL_MAP[u] || u)
-      const nextMain = STUDIO_GREY_URL_MAP[p.image] || nextList[0] || p.image
+      const nextList = origList.map(toNeutralGreyImageUrl)
+      const nextMain = toNeutralGreyImageUrl(p.image) || nextList[0] || p.image
       if (nextMain !== p.image || JSON.stringify(nextList) !== JSON.stringify(origList)) {
         const [updated] = await db
           .update(products)
@@ -670,7 +686,7 @@ async function migrateStudioGreyBackdropImagesOnce(): Promise<void> {
     }
 
     for (const c of catRows) {
-      const nextImg = STUDIO_GREY_URL_MAP[c.image] || c.image
+      const nextImg = toNeutralGreyImageUrl(c.image)
       if (nextImg !== c.image) {
         const [updated] = await db
           .update(categories)
