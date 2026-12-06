@@ -80,8 +80,8 @@ export function CategoryTiles() {
             onClick={() => go(c.id)}
             className="group flex flex-col items-center text-center shrink-0 flex-1 min-w-0 cursor-pointer"
           >
-            <span className="block rounded-full p-[3px] bg-gradient-to-br from-[#1D5CAD]/40 via-[#E8C547]/40 to-[#1D5CAD]/30 transition group-hover:from-[#1D5CAD] group-hover:to-[#16467E]">
-              <span className="block rounded-full overflow-hidden bg-neutral-100 ring-2 ring-white">
+            <span className="block rounded-full p-[3px] bg-gradient-to-br from-[#B8C6D8] via-[#D1DAE6] to-[#A5B7CE] transition group-hover:from-[#1D5CAD] group-hover:to-[#16467E]">
+              <span className="block rounded-full overflow-hidden bg-[#D1DAE6] ring-2 ring-white">
                 <Img
                   src={c.image}
                   alt={c.label}

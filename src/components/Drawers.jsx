@@ -121,7 +121,7 @@ export function CartDrawer() {
                     <Img
                       src={item.image}
                       alt={item.name}
-                      className="w-16 h-16 rounded-lg object-cover"
+                      className="w-16 h-16 rounded-lg object-cover bg-[#D1DAE6]"
                     />
                   </button>
                   <div className="flex-1 min-w-0">

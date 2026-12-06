@@ -571,11 +571,460 @@ export async function reconcileSupabaseCatalogToCloudSql(): Promise<void> {
   return reconcileInFlight
 }
 
+let studioGreyMigrationDone = false
+
+const STUDIO_GREY_URL_MAP: Record<string, string> = {
+  'https://yynubnoijafkzcengteb.supabase.co/storage/v1/object/public/product-images/products/1795690190818-trimmer_front_studio_no_logo-1-.png':
+    '/images/kubra-kb1016-front-lg.jpg',
+  'https://yynubnoijafkzcengteb.supabase.co/storage/v1/object/public/product-images/products/1795690304681-trimmer_angle_no_logo-1-.png':
+    '/images/kubra-kb1016-angle-lg.jpg',
+  'https://yynubnoijafkzcengteb.supabase.co/storage/v1/object/public/product-images/products/1795690507969-blade_closeup_grey_bg-1-.png':
+    '/images/kubra-kb1016-blade-lg.jpg',
+  'https://yynubnoijafkzcengteb.supabase.co/storage/v1/object/public/product-images/products/1795692690565-trimmer_front_clean-1-.png':
+    '/images/kubra-kb1057-front-lg.jpg',
+  'https://yynubnoijafkzcengteb.supabase.co/storage/v1/object/public/product-images/products/1795692722434-trimmer_product_no_logo-1-.png':
+    '/images/kubra-kb1057-angle-lg.jpg',
+  'https://yynubnoijafkzcengteb.supabase.co/storage/v1/object/public/product-images/products/1795694174128-file_00000000ef1081f69675088ac0a048af-1-.png':
+    '/images/maxtop-nosetrim-front-lg.jpg',
+  'https://yynubnoijafkzcengteb.supabase.co/storage/v1/object/public/product-images/products/1795694612123-maxtop_grey_1x1-1-.png':
+    '/images/maxtop-nosetrim-angle-lg.jpg',
+  'https://yynubnoijafkzcengteb.supabase.co/storage/v1/object/public/product-images/products/1795694649089-file_000000005d4081faa9906f794e9d2622-1-.png':
+    '/images/maxtop-nosetrim-kit-lg.jpg',
+  '/images/product-ht100.jpg': '/images/product-ht100.jpg?v=lg',
+  '/images/product-ht100-angle.jpg': '/images/product-ht100-angle.jpg?v=lg',
+  '/images/product-protrim.jpg': '/images/product-protrim.jpg?v=lg',
+  '/images/product-protrim-angle.jpg': '/images/product-protrim-angle.jpg?v=lg',
+  '/images/product-protrim-box.jpg': '/images/product-protrim-box.jpg?v=lg',
+  '/images/product-elite.jpg': '/images/product-elite.jpg?v=lg',
+  '/images/product-elite-angle.jpg': '/images/product-elite-angle.jpg?v=lg',
+  '/images/product-elite-dial.jpg': '/images/product-elite-dial.jpg?v=lg',
+  '/images/product-elite-box.jpg': '/images/product-elite-box.jpg?v=lg',
+  '/images/product-titan-main.jpg': '/images/product-titan-main.jpg?v=lg',
+  '/images/product-titan-angle.jpg': '/images/product-titan-angle.jpg?v=lg',
+  '/images/product-titan-blade.jpg': '/images/product-titan-blade.jpg?v=lg',
+  '/images/product-titan-box.jpg': '/images/product-titan-box.jpg?v=lg',
+  '/images/product-bodytrim.jpg': '/images/product-bodytrim.jpg?v=lg',
+  '/images/product-bodytrim-angle.jpg': '/images/product-bodytrim-angle.jpg?v=lg',
+  '/images/product-bodytrim-head.jpg': '/images/product-bodytrim-head.jpg?v=lg',
+  '/images/product-bodytrim-wet.jpg': '/images/product-bodytrim-wet.jpg?v=lg',
+  '/images/product-nosetrim.jpg': '/images/product-nosetrim.jpg?v=lg',
+  '/images/product-nosetrim-tip.jpg': '/images/product-nosetrim-tip.jpg?v=lg',
+  '/images/product-nosetrim-box.jpg': '/images/product-nosetrim-box.jpg?v=lg',
+  '/images/product-combs.jpg': '/images/product-combs.jpg?v=lg',
+  '/images/product-blade.jpg': '/images/product-blade.jpg?v=lg',
+  '/images/product-kit.jpg': '/images/product-kit.jpg?v=lg',
+}
+
+async function migrateStudioGreyBackdropImagesOnce(): Promise<void> {
+  if (studioGreyMigrationDone) return
+  studioGreyMigrationDone = true
+  try {
+    const [prodRows, catRows] = await Promise.all([
+      db.select().from(products),
+      db.select().from(categories),
+    ])
+
+    for (const p of prodRows) {
+      const origList = Array.isArray(p.images) && p.images.length > 0 ? p.images : [p.image]
+      const nextList = origList.map((u) => STUDIO_GREY_URL_MAP[u] || u)
+      const nextMain = STUDIO_GREY_URL_MAP[p.image] || nextList[0] || p.image
+      if (nextMain !== p.image || JSON.stringify(nextList) !== JSON.stringify(origList)) {
+        const [updated] = await db
+          .update(products)
+          .set({ image: nextMain, images: nextList, updatedAt: new Date() })
+          .where(eq(products.id, p.id))
+          .returning()
+        if (updated) {
+          const s = serializeProduct(updated)
+          await syncProductToSupabase({ ...s, badge: s.badge ?? null })
+        }
+      }
+    }
+
+    for (const c of catRows) {
+      const nextImg = STUDIO_GREY_URL_MAP[c.image] || c.image
+      if (nextImg !== c.image) {
+        const [updated] = await db
+          .update(categories)
+          .set({ image: nextImg })
+          .where(eq(categories.id, c.id))
+          .returning()
+        if (updated) {
+          await syncCategoryToSupabase(updated)
+        }
+      }
+    }
+  } catch (err) {
+    studioGreyMigrationDone = false
+    console.warn('[Studio grey image sync skipped]:', err)
+  }
+}
+
+let sevenTrimmersSeedDone = false
+const SEVEN_TRIMMERS_SENTINEL_ID = 'seed_7_trimmers_v1'
+
+const SEVEN_MARKETPLACE_TRIMMERS = [
+  {
+    id: 'htc-at509',
+    sku: 'HTC-AT509',
+    name: 'HTC AT-509 Beard Trimmer',
+    tagline: 'Cordless Beard & Hair Trimmer',
+    price: 449,
+    mrp: 999,
+    rating: 0,
+    reviewsCount: 0,
+    image: '/images/htc-at509-1.jpg',
+    images: [
+      '/images/htc-at509-1.jpg',
+      '/images/htc-at509-2.jpg',
+      '/images/htc-at509-3.jpg',
+      '/images/htc-at509-4.jpg',
+    ],
+    category: 'beard',
+    badge: 'Value Pick',
+    shortDesc:
+      'Cordless beard & hair trimmer with stainless steel blades, up to 60-min runtime and textured anti-slip grip.',
+    description:
+      'The HTC AT-509 Beard Trimmer combines reliable everyday performance with an ergonomic anti-slip grip and amber control accent. Self-sharpening stainless steel blades with skin-friendly rounded tips trim smoothly from 0.5 mm to 10 mm without tugging, backed by up to 60 minutes of cordless runtime.',
+    features: [
+      'Self-sharpening stainless steel blades with rounded skin-safe tips',
+      'Up to 60 minutes cordless runtime on rechargeable battery',
+      '0.5 mm – 10 mm trimming range with detachable guide combs',
+      'Textured matte-charcoal anti-slip grip with amber thumb switch',
+      'Detachable washable blade head for easy cleaning',
+    ],
+    specs: [
+      { label: 'Brand', value: 'HTC' },
+      { label: 'Model', value: 'AT-509' },
+      { label: 'Runtime', value: '45 – 60 mins cordless' },
+      { label: 'Blades', value: 'Stainless steel · skin-friendly' },
+      { label: 'Trimming Range', value: '0.5 mm – 10 mm' },
+      { label: 'In the box', value: 'Trimmer, guide combs, USB cable, brush, oil' },
+    ],
+    stock: 25,
+    sortOrder: 10,
+  },
+  {
+    id: 'htc-at505',
+    sku: 'HTC-AT505',
+    name: 'HTC AT-505 Beard Trimmer',
+    tagline: 'Precision T-Blade Cordless Trimmer',
+    price: 429,
+    mrp: 999,
+    rating: 0,
+    reviewsCount: 0,
+    image: '/images/htc-at505-1.jpg',
+    images: [
+      '/images/htc-at505-1.jpg',
+      '/images/htc-at505-2.jpg',
+      '/images/htc-at505-3.jpg',
+      '/images/htc-at505-4.jpg',
+    ],
+    category: 'beard',
+    badge: 'T-Blade',
+    shortDesc:
+      'Precision stainless T-blade beard trimmer with 900 mAh battery, USB charging and dual LED status icons.',
+    description:
+      'Built for crisp lines and effortless daily styling, the HTC AT-505 features a wide precision stainless steel T-blade in a sleek silver and gloss-black housing. Its 900 mAh rechargeable battery delivers 60 to 90 minutes of cordless runtime with 4 guide combs and clear power & charging LED indicators.',
+    features: [
+      'Precision stainless steel T-blade for crisp edges & beard lines',
+      '60 – 90 min cordless runtime with 900 mAh USB-rechargeable battery',
+      '4 detachable guide combs (1 / 3 / 5 / 7 mm) for versatile styling',
+      'Ribbed central switch with dual power & charging LED indicators',
+      'Washable detachable blade head in durable silver-black ABS body',
+    ],
+    specs: [
+      { label: 'Brand', value: 'HTC' },
+      { label: 'Model', value: 'AT-505' },
+      { label: 'Battery & Runtime', value: '900 mAh · 60 – 90 mins' },
+      { label: 'Blade Type', value: 'Self-sharpening stainless T-blade' },
+      { label: 'Length Settings', value: '0.25 mm – 7 mm (4 combs)' },
+      { label: 'In the box', value: 'Trimmer, 4 guide combs, USB cable, brush, oil' },
+    ],
+    stock: 25,
+    sortOrder: 11,
+  },
+  {
+    id: 'htc-at1210',
+    sku: 'HTC-AT1210',
+    name: 'HTC AT-1210 Beard Trimmer',
+    tagline: 'Metallic Blue Cordless Beard Trimmer',
+    price: 399,
+    mrp: 1299,
+    rating: 0,
+    reviewsCount: 0,
+    image: '/images/htc-at1210-1.jpg',
+    images: [
+      '/images/htc-at1210-1.jpg',
+      '/images/htc-at1210-2.jpg',
+      '/images/htc-at1210-3.jpg',
+      '/images/htc-at1210-4.jpg',
+    ],
+    category: 'beard',
+    badge: 'Budget Hit',
+    shortDesc:
+      'Lightweight metallic slate-blue cordless trimmer with skin-safe stainless blades and 2-hr fast USB charging.',
+    description:
+      'The HTC AT-1210 Beard Trimmer pairs a stylish metallic slate-blue body and dimpled thumb grip with sharp, skin-friendly stainless steel blades. Fast 2-hour charging delivers up to 60 minutes of cordless trimming across 0.5 mm to 10 mm with 4 guide combs.',
+    features: [
+      'Sharp stainless steel blades with skin-friendly rounded tips',
+      '45 – 60 min cordless runtime with quick 2-hour USB recharge',
+      '0.5 mm – 10 mm trimming range with 4 snap-on guide combs',
+      'Metallic slate-blue contoured body with dimpled non-slip panel',
+      'Lightweight, compact cordless build ideal for daily & travel use',
+    ],
+    specs: [
+      { label: 'Brand', value: 'HTC' },
+      { label: 'Model', value: 'AT-1210' },
+      { label: 'Runtime', value: '45 – 60 mins (2-hr charge)' },
+      { label: 'Blades', value: 'Stainless steel · rounded tips' },
+      { label: 'Length Settings', value: '0.5 mm – 10 mm (4 combs)' },
+      { label: 'In the box', value: 'Trimmer, 4 guide combs, charging cable, brush, oil' },
+    ],
+    stock: 25,
+    sortOrder: 12,
+  },
+  {
+    id: 'htc-at527',
+    sku: 'HTC-AT527',
+    name: 'HTC AT-527 Beard Trimmer',
+    tagline: 'Corded & Cordless Beard Trimmer',
+    price: 399,
+    mrp: 999,
+    rating: 0,
+    reviewsCount: 0,
+    image: '/images/htc-at527-1.jpg',
+    images: [
+      '/images/htc-at527-1.jpg',
+      '/images/htc-at527-2.jpg',
+      '/images/htc-at527-3.jpg',
+      '/images/htc-at527-4.jpg',
+    ],
+    category: 'beard',
+    badge: 'Everyday',
+    shortDesc:
+      'Gloss-black chevron-grip beard trimmer supporting both corded & cordless operation with washable blade head.',
+    description:
+      'Designed for dependable everyday beard and mustache upkeep, the HTC AT-527 offers both cordless convenience (up to 45 minutes) and corded plug-in operation. Its precision stainless steel blades cut cleanly from 0.25 mm to 9 mm with an easy-rinse detachable head.',
+    features: [
+      'Precision stainless steel blades for smooth beard & mustache trims',
+      '45-min cordless runtime plus corded plug-in flexibility (3W motor)',
+      '0.25 mm – 9 mm trimming range with adjustable guide comb',
+      'Gloss-black body with silver chevron emblem & anti-slip grip lines',
+      'Detachable washable cutter head for effortless hygiene',
+    ],
+    specs: [
+      { label: 'Brand', value: 'HTC' },
+      { label: 'Model', value: 'AT-527' },
+      { label: 'Operation', value: 'Corded & cordless · 45 mins' },
+      { label: 'Blades', value: 'Stainless steel · washable head' },
+      { label: 'Trimming Range', value: '0.25 mm – 9 mm' },
+      { label: 'In the box', value: 'Trimmer, guide comb, charging cable, brush, oil' },
+    ],
+    stock: 25,
+    sortOrder: 13,
+  },
+  {
+    id: 'beardo-iblade',
+    sku: 'BRD-IBLADE',
+    name: 'Beardo I-Blade Trimmer',
+    tagline: 'Just 1 Blade · Beard, Body & Groin Trimmer',
+    price: 1199,
+    mrp: 1999,
+    rating: 0,
+    reviewsCount: 0,
+    image: '/images/beardo-iblade-1.jpg',
+    images: [
+      '/images/beardo-iblade-1.jpg',
+      '/images/beardo-iblade-2.jpg',
+      '/images/beardo-iblade-3.jpg',
+      '/images/beardo-iblade-4.jpg',
+    ],
+    category: 'body',
+    badge: 'All-in-One',
+    shortDesc:
+      'Dual-sided bi-directional blade trimmer for beard, body & sensitive groin areas — zero nicks, IPX4 wet & dry, 120-min USB-C.',
+    description:
+      'One blade for everywhere. The Beardo I-Blade Trimmer uses a nick-proof bi-directional dual-sided stainless steel blade to trim, edge and shave beard, chest, body and sensitive groin areas comfortably. Powered by a Li-ion battery with USB Type-C fast charging, up to 120 minutes runtime, 4 snap-on combs and IPX4 wet & dry water resistance.',
+    features: [
+      'Dual-sided bi-directional stainless blade — cuts cleanly both ways',
+      'Safe for beard, hair, body & sensitive groin zones with zero nicks',
+      'Up to 120 minutes cordless Li-ion runtime with USB Type-C fast charge',
+      'Includes 4 snap-on guide combs (1 / 2 / 4 / 6 mm)',
+      'IPX4 water-resistant for convenient wet & dry use and quick rinsing',
+    ],
+    specs: [
+      { label: 'Brand', value: 'Beardo' },
+      { label: 'Model', value: 'I-Blade Trimmer' },
+      { label: 'Runtime & Charge', value: 'Up to 120 mins · USB Type-C' },
+      { label: 'Blade Tech', value: 'Bi-directional dual-sided stainless' },
+      { label: 'Water Resistance', value: 'IPX4 wet & dry safe' },
+      { label: 'In the box', value: 'Trimmer, 4 guide combs, USB-C cable, brush, manual' },
+    ],
+    stock: 25,
+    sortOrder: 14,
+  },
+  {
+    id: 'beardo-apex-prime',
+    sku: 'BRD-APEX31',
+    name: 'Beardo Ape-X Prime 3-in-1 Trimmer',
+    tagline: '3-in-1 Multi-Grooming Kit · 6000 RPM',
+    price: 1149,
+    mrp: 1499,
+    rating: 0,
+    reviewsCount: 0,
+    image: '/images/beardo-apex-prime-1.jpg',
+    images: [
+      '/images/beardo-apex-prime-1.jpg',
+      '/images/beardo-apex-prime-2.jpg',
+      '/images/beardo-apex-prime-3.jpg',
+      '/images/beardo-apex-prime-4.jpg',
+    ],
+    category: 'beard',
+    badge: '3-in-1 Kit',
+    shortDesc:
+      '3-in-1 multi-groomer with T-Blade, Precision Detailer & Nose/Ear head, 6000 RPM motor, 120-min USB-C battery & IPX5 protection.',
+    description:
+      'Upgrade your full facial grooming setup with the Beardo Ape-X Prime 3-in-1 Trimmer. Swap seamlessly between the wide T-Blade for beard shaping, the Precision Detail head for sharp outlines, and the Nose & Ear attachment. Driven by a 6000 RPM motor with 0.25 mm zero-gap self-sharpening blades, green LED battery bar, 120-minute USB Type-C runtime and IPX5 water resistance.',
+    features: [
+      '3-in-1 interchangeable heads: T-Blade, Precision Detailer & Nose/Ear',
+      '6000 RPM high-speed motor with self-sharpening 0.25 mm zero-gap blades',
+      '120 minutes cordless runtime · USB Type-C quick charging + LED bar',
+      'IPX5 water-resistant matte-black ergonomic body for easy cleaning',
+      'Backed by 1-year manufacturer warranty',
+    ],
+    specs: [
+      { label: 'Brand', value: 'Beardo' },
+      { label: 'Model', value: 'Ape-X Prime 3-in-1' },
+      { label: 'Attachments', value: 'T-Blade, Precision Detail, Nose & Ear' },
+      { label: 'Motor & Blades', value: '6000 RPM · 0.25 mm nick-proof stainless' },
+      { label: 'Runtime & Charge', value: '120 mins · USB Type-C quick charge' },
+      { label: 'Water Resistance', value: 'IPX5 splash-resistant · 1-yr warranty' },
+    ],
+    stock: 25,
+    sortOrder: 15,
+  },
+  {
+    id: 'philips-bt3435',
+    sku: 'PHL-BT3435',
+    name: 'Philips Beard Trimmer BT3435/15',
+    tagline: 'Series 3000 · BeardSense & Titanium Blades',
+    price: 2399,
+    mrp: 2649,
+    rating: 0,
+    reviewsCount: 0,
+    image: '/images/philips-bt3435-1.jpg',
+    images: [
+      '/images/philips-bt3435-1.jpg',
+      '/images/philips-bt3435-2.jpg',
+      '/images/philips-bt3435-3.jpg',
+      '/images/philips-bt3435-4.jpg',
+    ],
+    category: 'beard',
+    badge: 'BeardSense',
+    shortDesc:
+      'Series 3000 beard trimmer with BeardSense 125x/sec density sensor, self-sharpening titanium blades & 20 zoom-wheel settings (0.4–10 mm).',
+    description:
+      'Engineered for effortless precision on every beard density, the Philips Series 3000 BT3435/15 scans hair density 125 times per second with BeardSense technology and automatically boosts power through thick patches. Self-sharpening titanium-coated blades require zero oiling, while the rotary zoom wheel locks into 20 exact lengths from 0.4 mm to 10 mm in 0.2 mm steps.',
+    features: [
+      'BeardSense Technology scans beard density 125x/sec & adapts power',
+      'Self-sharpening titanium-coated blades with rounded tips — zero oil needed',
+      '20 lock-in length settings (0.4 – 10 mm) with 0.2 mm precision zoom wheel',
+      '60-min Li-ion cordless runtime · 1-hr charge + 5-min quick charge',
+      'Detachable washable head · 3-year worldwide Philips brand warranty',
+    ],
+    specs: [
+      { label: 'Brand', value: 'Philips' },
+      { label: 'Model', value: 'BT3435/15 (Series 3000)' },
+      { label: 'Smart Tech', value: 'BeardSense (125x/sec density sensor)' },
+      { label: 'Length Settings', value: '20 settings · 0.4 – 10 mm (0.2 mm steps)' },
+      { label: 'Blades', value: 'Self-sharpening titanium-coated · oil-free' },
+      { label: 'Battery & Warranty', value: '60 mins Li-ion · 5-min quick charge · 3-yr warranty' },
+    ],
+    stock: 25,
+    sortOrder: 16,
+  },
+]
+
+async function seedSevenMarketplaceTrimmersOnce(): Promise<void> {
+  if (sevenTrimmersSeedDone) return
+  sevenTrimmersSeedDone = true
+  try {
+    const [sentinel] = await db
+      .select({ id: storeSettings.id })
+      .from(storeSettings)
+      .where(eq(storeSettings.id, SEVEN_TRIMMERS_SENTINEL_ID))
+      .limit(1)
+
+    if (sentinel) return
+
+    const existingRows = await db.select({ id: products.id }).from(products)
+    const existingIds = new Set(existingRows.map((r) => r.id))
+
+    for (const item of SEVEN_MARKETPLACE_TRIMMERS) {
+      if (existingIds.has(item.id)) continue
+      const [inserted] = await db
+        .insert(products)
+        .values({
+          id: item.id,
+          sku: item.sku,
+          name: item.name,
+          tagline: item.tagline,
+          price: item.price,
+          mrp: item.mrp,
+          rating: 0,
+          reviewsCount: 0,
+          image: item.image,
+          images: item.images,
+          category: item.category,
+          badge: item.badge,
+          shortDesc: item.shortDesc,
+          description: item.description,
+          features: item.features,
+          specs: item.specs,
+          variants: [],
+          stock: item.stock,
+          meeshoUrl: null,
+          isActive: true,
+          isFeatured: false,
+          sortOrder: item.sortOrder,
+          updatedAt: new Date(),
+        })
+        .onConflictDoNothing()
+        .returning()
+
+      if (inserted) {
+        await db.insert(productImages).values(
+          item.images.map((url, idx) => ({
+            productId: inserted.id,
+            url,
+            alt: inserted.name,
+            sortOrder: idx,
+            isPrimary: idx === 0,
+          })),
+        )
+        const s = serializeProduct(inserted)
+        await syncProductToSupabase({ ...s, badge: s.badge ?? null })
+      }
+    }
+
+    await db
+      .insert(storeSettings)
+      .values({ id: SEVEN_TRIMMERS_SENTINEL_ID })
+      .onConflictDoNothing()
+  } catch (err) {
+    sevenTrimmersSeedDone = false
+    console.warn('[7-trimmers catalog seed skipped]:', err)
+  }
+}
+
 export async function getStorefrontData(includeInactive = false) {
   try {
     return await withDbRetry(async () => {
       await seedStorefrontIfEmpty()
       await reconcileSupabaseCatalogToCloudSql()
+      await migrateStudioGreyBackdropImagesOnce()
+      await seedSevenMarketplaceTrimmersOnce()
 
       const [catRows, prodRows, revRows, faqRows] = await Promise.all([
         db.select().from(categories).orderBy(asc(categories.sortOrder), asc(categories.id)),

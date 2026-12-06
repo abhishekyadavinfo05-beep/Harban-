@@ -39,7 +39,7 @@ export default function ProductCard({ product }) {
           setHovering(false)
           setActive(0)
         }}
-        className="relative block bg-[#EDF1F6] aspect-square overflow-hidden text-left w-full cursor-pointer"
+        className="relative block bg-[#D1DAE6] aspect-square overflow-hidden text-left w-full cursor-pointer"
         aria-label={`View ${product.name}`}
       >
         {gallery.map((src, i) => (

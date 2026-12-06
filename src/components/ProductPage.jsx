@@ -270,7 +270,7 @@ export default function ProductPage({ product }) {
             <div
               onTouchStart={onGalleryTouchStart}
               onTouchEnd={onGalleryTouchEnd}
-              className="relative aspect-square w-full max-w-[540px] mx-auto lg:mx-0 rounded-2xl overflow-hidden bg-[#EDF1F6] border border-black/5 select-none"
+              className="relative aspect-square w-full max-w-[540px] mx-auto lg:mx-0 rounded-2xl overflow-hidden bg-[#D1DAE6] border border-black/5 select-none"
             >
               <Img
                 src={gallery[active] || product.image}
@@ -322,7 +322,7 @@ export default function ProductPage({ product }) {
                     key={`${src}-${i}`}
                     type="button"
                     onClick={() => setActive(i)}
-                    className={`shrink-0 aspect-square w-16 h-16 sm:w-[72px] sm:h-[72px] rounded-xl overflow-hidden border-2 transition cursor-pointer bg-[#EDF1F6] ${
+                    className={`shrink-0 aspect-square w-16 h-16 sm:w-[72px] sm:h-[72px] rounded-xl overflow-hidden border-2 transition cursor-pointer bg-[#D1DAE6] ${
                       active === i ? 'border-[#1D5CAD]' : 'border-transparent hover:border-black/20'
                     }`}
                   >
