@@ -17,14 +17,27 @@ import Img from './Img'
 import { Stars } from './ui'
 import ReviewComposer from './ReviewComposer'
 import { FrequentlyAdded } from './Drawers'
+import BundleOfferSelector from './BundleOfferSelector'
 import ProductSlider from './ProductSlider'
 import { discountOf, formatINR, useShop } from '../store/shop'
+import {
+  calculateLineBundlePricing,
+  isPrepaidEligible,
+} from '../lib/pricing'
 
 const REVIEW_AUTOPLAY_MS = 3000
 const REVIEW_RESUME_MS = 4500
 
 export default function ProductPage({ product }) {
-  const { addToCart, buyNow, go, products, testimonials, orders } = useShop()
+  const {
+    addToCart,
+    buyNow,
+    go,
+    products,
+    testimonials,
+    orders,
+    offerConfig,
+  } = useShop()
   const [active, setActive] = useState(0)
   const [qty, setQty] = useState(1)
   const [tab, setTab] = useState('features')
@@ -47,6 +60,8 @@ export default function ProductPage({ product }) {
   const activeSku = selectedVariant?.sku || product.sku
 
   const off = activeMrp > activePrice ? Math.round(((activeMrp - activePrice) / activeMrp) * 100) : discountOf(product)
+  const bundleSelection = calculateLineBundlePricing(activePrice, qty, activeMrp, offerConfig)
+  const prepaidPerks = isPrepaidEligible(bundleSelection.lineTotal, offerConfig)
   const gallery =
     Array.isArray(product.images) && product.images.length > 0
       ? product.images
@@ -436,11 +451,19 @@ export default function ProductPage({ product }) {
               {product.description}
             </p>
 
-            <div className="flex items-center gap-3 mt-6">
+            <BundleOfferSelector
+              unitPrice={activePrice}
+              mrp={activeMrp}
+              qty={qty}
+              maxStock={activeStock}
+              onSelectQty={(nextQty) => setQty(nextQty)}
+            />
+
+            <div className="flex items-center gap-3 mt-4">
               <div className="inline-flex items-center gap-1 bg-white rounded-full border border-black/10 px-2 py-1.5">
                 <button
                   onClick={() => setQty(Math.max(1, qty - 1))}
-                  className="grid place-items-center w-8 h-8 rounded-full hover:bg-neutral-100"
+                  className="grid place-items-center w-8 h-8 rounded-full hover:bg-neutral-100 cursor-pointer"
                   aria-label="Decrease quantity"
                 >
                   <Minus size={14} />
@@ -457,7 +480,7 @@ export default function ProductPage({ product }) {
                       ),
                     )
                   }
-                  className="grid place-items-center w-8 h-8 rounded-full hover:bg-neutral-100"
+                  className="grid place-items-center w-8 h-8 rounded-full hover:bg-neutral-100 cursor-pointer"
                   aria-label="Increase quantity"
                 >
                   <Plus size={14} />
@@ -467,20 +490,35 @@ export default function ProductPage({ product }) {
               <button
                 disabled={activeStock === 0}
                 onClick={() => addToCart(product, qty, 'add_to_cart', selectedVariant)}
-                className="flex-1 inline-flex items-center justify-center gap-2 bg-[#0C1B2E] hover:bg-[#1D5CAD] disabled:bg-neutral-300 disabled:text-neutral-600 text-white text-[14px] font-bold py-3.5 rounded-xl transition"
+                className="flex-1 inline-flex items-center justify-center gap-2 bg-[#0C1B2E] hover:bg-[#1D5CAD] disabled:bg-neutral-300 disabled:text-neutral-600 text-white text-[14px] font-bold py-3.5 px-4 rounded-xl transition cursor-pointer tabular-nums"
               >
                 <ShoppingCart size={17} />{' '}
-                {activeStock === 0 ? 'Out of Stock' : 'Add to Cart'}
+                {activeStock === 0
+                  ? 'Out of Stock'
+                  : bundleSelection.bundleDiscount > 0
+                    ? `Add ${qty} to Cart · ${formatINR(bundleSelection.lineTotal)}`
+                    : 'Add to Cart'}
               </button>
             </div>
 
             <button
               disabled={activeStock === 0}
               onClick={() => buyNow(product, qty, selectedVariant)}
-              className="mt-2.5 w-full bg-[#1D5CAD] hover:bg-[#16467E] disabled:opacity-50 text-white text-[14px] font-bold py-3.5 rounded-xl transition"
+              className="mt-2.5 w-full bg-[#1D5CAD] hover:bg-[#16467E] disabled:opacity-50 text-white text-[14px] font-bold py-3.5 rounded-xl transition cursor-pointer tabular-nums"
             >
-              Buy Now
+              {bundleSelection.bundleDiscount > 0
+                ? `Buy Now (${qty} Pack) · ${formatINR(bundleSelection.lineTotal)} — Save ${formatINR(bundleSelection.bundleDiscount)}`
+                : 'Buy Now'}
             </button>
+
+            {activeStock !== 0 && prepaidPerks && (
+              <p className="text-[11.5px] font-semibold text-emerald-700 text-center mt-2 tabular-nums">
+                Pay online at checkout for extra {formatINR(offerConfig.prepaidDiscountInr)} OFF →{' '}
+                <strong className="font-extrabold">
+                  {formatINR(bundleSelection.lineTotal - offerConfig.prepaidDiscountInr)}
+                </strong>
+              </p>
+            )}
 
             {product.meeshoUrl && (
               <a

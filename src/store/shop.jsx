@@ -59,6 +59,7 @@ import {
   sbVerifyRazorpayPayment,
 } from '../lib/supabaseBrowser'
 import { DEFAULT_STORE_SETTINGS, unpackStoreSettings } from '../lib/storeSettings'
+import { calculateCartOrderTotals, normalizeOfferConfig } from '../lib/pricing'
 import {
   categories as initialCategories,
   faqs as initialFaqs,
@@ -405,10 +406,29 @@ async function withSupabaseFallback(apiFn, supabaseFn) {
 
 export function ShopProvider({ children }) {
   const [sessionId] = useState(() => getClientSessionId())
-  const [products, setProducts] = useState(initialProducts)
-  const [categories, setCategories] = useState(initialCategories)
-  const [testimonials, setTestimonials] = useState(initialTestimonials)
-  const [faqs, setFaqs] = useState(initialFaqs)
+  const [cachedCatalog] = useState(() =>
+    readLocal('harban-storefront-cache-v1', null),
+  )
+  const [products, setProducts] = useState(() =>
+    Array.isArray(cachedCatalog?.products) && cachedCatalog.products.length
+      ? cachedCatalog.products
+      : initialProducts,
+  )
+  const [categories, setCategories] = useState(() =>
+    Array.isArray(cachedCatalog?.categories) && cachedCatalog.categories.length
+      ? cachedCatalog.categories
+      : initialCategories,
+  )
+  const [testimonials, setTestimonials] = useState(() =>
+    Array.isArray(cachedCatalog?.testimonials)
+      ? cachedCatalog.testimonials
+      : initialTestimonials,
+  )
+  const [faqs, setFaqs] = useState(() =>
+    Array.isArray(cachedCatalog?.faqs) && cachedCatalog.faqs.length
+      ? cachedCatalog.faqs
+      : initialFaqs,
+  )
   const [marqueeStats, setMarqueeStats] = useState(initialMarqueeStats)
   const [storeSettings, setStoreSettings] = useState(() =>
     unpackStoreSettings(readLocal('harban-store-settings', DEFAULT_STORE_SETTINGS)),
@@ -639,6 +659,18 @@ export function ShopProvider({ children }) {
       if (Array.isArray(data.faqs) && data.faqs.length) {
         setFaqs(data.faqs)
       }
+      if (Array.isArray(data.products) && data.products.length) {
+        writeLocal('harban-storefront-cache-v1', {
+          products: data.products,
+          categories:
+            Array.isArray(data.categories) && data.categories.length
+              ? data.categories
+              : initialCategories,
+          testimonials: Array.isArray(data.testimonials) ? data.testimonials : [],
+          faqs:
+            Array.isArray(data.faqs) && data.faqs.length ? data.faqs : initialFaqs,
+        })
+      }
       if (Array.isArray(data.marqueeStats) && data.marqueeStats.length) {
         setMarqueeStats(data.marqueeStats)
       }
@@ -724,7 +756,7 @@ export function ShopProvider({ children }) {
     let lastRefreshAt = Date.now()
     const onResume = () => {
       if (document.visibilityState === 'hidden') return
-      if (Date.now() - lastRefreshAt < 5000) return
+      if (Date.now() - lastRefreshAt < 30000) return
       lastRefreshAt = Date.now()
       refreshStorefront()
     }
@@ -823,9 +855,23 @@ export function ShopProvider({ children }) {
         () => sbGetAccount(),
       )
       if (!data?.user) {
-        const sbData = await sbGetAccount().catch(() => ({ user: null, orders: [] }))
-        if (sbData?.user) {
-          data = sbData
+        let hasSupabaseSession = false
+        try {
+          for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i)
+            if (k && k.startsWith('sb-') && k.endsWith('-auth-token')) {
+              hasSupabaseSession = true
+              break
+            }
+          }
+        } catch {
+          /* ignore */
+        }
+        if (hasSupabaseSession || detectedMode === 'supabase') {
+          const sbData = await sbGetAccount().catch(() => ({ user: null, orders: [] }))
+          if (sbData?.user) {
+            data = sbData
+          }
         }
       }
       setUser(data.user ?? null)
@@ -1190,13 +1236,22 @@ export function ShopProvider({ children }) {
               name: product.name,
               image: product.image,
               price: effectivePrice,
+              mrp:
+                variant && Number(variant.mrp) > 0
+                  ? Number(variant.mrp)
+                  : product.mrp,
               sku: variant?.sku || product.sku || null,
               variantLabel,
               qty: initialQty,
             },
           ]
         }
-        nextTotal = nextItems.reduce((s, i) => s + i.price * i.qty, 0)
+        nextTotal = calculateCartOrderTotals(
+          nextItems,
+          null,
+          0,
+          storeSettings?.offers,
+        ).afterBundleSubtotal
         return nextItems
       })
 
@@ -1213,21 +1268,30 @@ export function ShopProvider({ children }) {
       pushToast(`${product.name} added to cart`)
       return true
     },
-    [pushToast, sendCartTelemetry],
+    [pushToast, sendCartTelemetry, storeSettings?.offers],
   )
 
   const setQty = useCallback(
-    (id, qty) => {
+    (id, qty, variantLabel) => {
       const prod = products.find((p) => p.id === id)
       const cap = typeof prod?.stock === 'number' ? prod.stock : 99
       const clampedQty = qty <= 0 ? 0 : Math.min(cap, qty)
+      const matchItem = (i) =>
+        i.id === id &&
+        (variantLabel === undefined ||
+          (i.variantLabel || null) === (variantLabel || null))
 
       setCart((c) => {
         const next =
           clampedQty <= 0
-            ? c.filter((i) => i.id !== id)
-            : c.map((i) => (i.id === id ? { ...i, qty: clampedQty } : i))
-        const total = next.reduce((s, i) => s + i.price * i.qty, 0)
+            ? c.filter((i) => !matchItem(i))
+            : c.map((i) => (matchItem(i) ? { ...i, qty: clampedQty } : i))
+        const total = calculateCartOrderTotals(
+          next,
+          null,
+          0,
+          storeSettings?.offers,
+        ).afterBundleSubtotal
         sendCartTelemetry({
           eventType: clampedQty <= 0 ? 'remove_from_cart' : 'update_qty',
           productId: id,
@@ -1240,15 +1304,24 @@ export function ShopProvider({ children }) {
         return next
       })
     },
-    [products, sendCartTelemetry],
+    [products, sendCartTelemetry, storeSettings?.offers],
   )
 
   const removeFromCart = useCallback(
-    (id) => {
+    (id, variantLabel) => {
       const prod = products.find((p) => p.id === id)
+      const matchItem = (i) =>
+        i.id === id &&
+        (variantLabel === undefined ||
+          (i.variantLabel || null) === (variantLabel || null))
       setCart((c) => {
-        const next = c.filter((i) => i.id !== id)
-        const total = next.reduce((s, i) => s + i.price * i.qty, 0)
+        const next = c.filter((i) => !matchItem(i))
+        const total = calculateCartOrderTotals(
+          next,
+          null,
+          0,
+          storeSettings?.offers,
+        ).afterBundleSubtotal
         sendCartTelemetry({
           eventType: 'remove_from_cart',
           productId: id,
@@ -1260,7 +1333,7 @@ export function ShopProvider({ children }) {
         return next
       })
     },
-    [products, sendCartTelemetry],
+    [products, sendCartTelemetry, storeSettings?.offers],
   )
 
   const clearCart = useCallback(() => setCart([]), [])
@@ -1277,14 +1350,19 @@ export function ShopProvider({ children }) {
   )
 
   const trackCheckoutStarted = useCallback(() => {
-    const cartTotal = cart.reduce((s, i) => s + i.price * i.qty, 0)
+    const cartTotal = calculateCartOrderTotals(
+      cart,
+      null,
+      0,
+      storeSettings?.offers,
+    ).afterBundleSubtotal
     sendCartTelemetry({
       eventType: 'checkout_started',
       qty: cart.reduce((s, i) => s + i.qty, 0),
       cartTotal,
       cartItems: cart,
     })
-  }, [cart, sendCartTelemetry])
+  }, [cart, sendCartTelemetry, storeSettings?.offers])
 
   const createRazorpayOrder = useCallback(async (amount, meta = {}) => {
     try {
@@ -1296,6 +1374,7 @@ export function ShopProvider({ children }) {
           amount,
           customerEmail: meta.customerEmail || '',
           customerPhone: meta.customerPhone || '',
+          items: Array.isArray(meta.items) ? meta.items : [],
         }),
       })
       const ct = (res.headers.get('content-type') || '').toLowerCase()
@@ -1884,8 +1963,15 @@ export function ShopProvider({ children }) {
     [pushToast],
   )
 
+  const settingsSaveSeqRef = useRef(0)
   const saveAdminSettings = useCallback(
     async (payload, { silent = false } = {}) => {
+      const seq = ++settingsSaveSeqRef.current
+      setStoreSettings((prev) => {
+        const next = { ...prev, ...payload }
+        writeLocal('harban-store-settings', next)
+        return next
+      })
       const data = await withSupabaseFallback(
         () =>
           apiFetch('/api/admin/settings', {
@@ -1894,7 +1980,7 @@ export function ShopProvider({ children }) {
           }),
         () => sbSaveAdminSettings(payload),
       )
-      if (data?.settings) {
+      if (data?.settings && seq === settingsSaveSeqRef.current) {
         setStoreSettings((prev) => {
           const next = { ...prev, ...data.settings }
           writeLocal('harban-store-settings', next)
@@ -1907,7 +1993,7 @@ export function ShopProvider({ children }) {
           }))
         }
       }
-      if (!silent) {
+      if (!silent && seq === settingsSaveSeqRef.current) {
         pushToast('Settings saved successfully')
       }
       return data.settings
@@ -2077,8 +2163,13 @@ export function ShopProvider({ children }) {
   )
 
   const value = useMemo(() => {
-    const cartCount = cart.reduce((s, i) => s + i.qty, 0)
-    const subtotal = cart.reduce((s, i) => s + i.price * i.qty, 0)
+    const offerConfig = normalizeOfferConfig(storeSettings?.offers)
+    const cartPricing = calculateCartOrderTotals(cart, null, 0, offerConfig)
+    const cartCount = cartPricing.itemCount
+    const subtotal = cartPricing.subtotal
+    const bundleDiscountPct = cartPricing.bundleDiscountPct
+    const bundleDiscountAmount = cartPricing.bundleDiscountAmount
+    const afterBundleSubtotal = cartPricing.afterBundleSubtotal
     return {
       products,
       categories,
@@ -2086,6 +2177,7 @@ export function ShopProvider({ children }) {
       faqs,
       marqueeStats,
       storeSettings,
+      offerConfig,
       freeShipThreshold: Number(
         storeSettings?.freeShippingThreshold ?? FREE_SHIP_THRESHOLD,
       ),
@@ -2093,8 +2185,12 @@ export function ShopProvider({ children }) {
       cart,
       cartCount,
       subtotal,
+      bundleDiscountPct,
+      bundleDiscountAmount,
+      bundleCodes: cartPricing.bundleCodes,
+      afterBundleSubtotal,
       shipping: 0,
-      total: subtotal,
+      total: afterBundleSubtotal,
       addToCart,
       setQty,
       removeFromCart,

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertCircle,
   ArrowLeft,
@@ -24,19 +24,38 @@ import {
 } from 'lucide-react'
 import { formatINR, useShop } from '../store/shop'
 import { matchesSearch } from '../lib/search'
-import AdminCategoriesSection from './admin/AdminCategoriesSection'
-import AdminCustomersSection from './admin/AdminCustomersSection'
-import AdminDiscountsSection from './admin/AdminDiscountsSection'
 import AdminHomeSection from './admin/AdminHomeSection'
-import {
-  AdminAnalyticsSection,
-  AdminMarketingSection,
-  AdminReportsSection,
-  AdminSettingsSection,
-} from './admin/AdminInsightsSections'
-import AdminOrdersSection from './admin/AdminOrdersSection'
-import { AdminInventorySection } from './admin/AdminPreviewSections'
-import AdminProductsSection from './admin/AdminProductsSection'
+
+const AdminCategoriesSection = lazy(() => import('./admin/AdminCategoriesSection'))
+const AdminCustomersSection = lazy(() => import('./admin/AdminCustomersSection'))
+const AdminDiscountsSection = lazy(() => import('./admin/AdminDiscountsSection'))
+const AdminOrdersSection = lazy(() => import('./admin/AdminOrdersSection'))
+const AdminProductsSection = lazy(() => import('./admin/AdminProductsSection'))
+const AdminInventorySection = lazy(() =>
+  import('./admin/AdminPreviewSections').then((m) => ({
+    default: m.AdminInventorySection,
+  })),
+)
+const AdminAnalyticsSection = lazy(() =>
+  import('./admin/AdminInsightsSections').then((m) => ({
+    default: m.AdminAnalyticsSection,
+  })),
+)
+const AdminMarketingSection = lazy(() =>
+  import('./admin/AdminInsightsSections').then((m) => ({
+    default: m.AdminMarketingSection,
+  })),
+)
+const AdminReportsSection = lazy(() =>
+  import('./admin/AdminInsightsSections').then((m) => ({
+    default: m.AdminReportsSection,
+  })),
+)
+const AdminSettingsSection = lazy(() =>
+  import('./admin/AdminInsightsSections').then((m) => ({
+    default: m.AdminSettingsSection,
+  })),
+)
 
 const PRIMARY_NAV = [
   { id: 'home', label: 'Dashboard', icon: Home },
@@ -239,6 +258,26 @@ export default function AdminPanel() {
   useEffect(() => {
     reload()
   }, [reload])
+
+  const settingsSaveSeqRef = useRef(0)
+  const handleSaveSettings = useCallback(
+    async (payload, options) => {
+      const seq = ++settingsSaveSeqRef.current
+      setOverview((prev) => ({
+        ...prev,
+        settings: prev.settings ? { ...prev.settings, ...payload } : payload,
+      }))
+      const saved = await saveAdminSettings(payload, options)
+      if (saved && seq === settingsSaveSeqRef.current) {
+        setOverview((prev) => ({
+          ...prev,
+          settings: saved,
+        }))
+      }
+      return saved
+    },
+    [saveAdminSettings],
+  )
 
   useEffect(() => {
     const onKeyDown = (e) => {
@@ -892,9 +931,17 @@ export default function AdminPanel() {
                 onSyncSupabase={handleSyncSupabase}
                 syncingSupabase={syncingSupabase}
               />
-            ) : section === 'orders' ||
-              section === 'orders_drafts' ||
-              section === 'abandoned_checkouts' ? (
+            ) : (
+              <Suspense
+                fallback={
+                  <div className="bg-white rounded-[18px] border border-[#E2E4E8] p-8 text-center text-[13px] text-[#6B7078]">
+                    Loading section...
+                  </div>
+                }
+              >
+                {section === 'orders' ||
+                section === 'orders_drafts' ||
+                section === 'abandoned_checkouts' ? (
               <AdminOrdersSection
                 overview={overview}
                 viewMode={
@@ -984,10 +1031,13 @@ export default function AdminPanel() {
               <AdminDiscountsSection
                 discounts={overview.discounts || []}
                 orders={overview.orders || []}
+                products={overview.products || []}
+                settings={overview.settings}
                 selectedDiscountId={selectedDiscountId}
                 onClearSelectedDiscount={() => {}}
                 onSaveDiscount={saveAdminDiscount}
                 onDeleteDiscount={deleteAdminDiscount}
+                onSaveSettings={handleSaveSettings}
                 onReload={reload}
                 pushToast={pushToast}
               />
@@ -995,7 +1045,7 @@ export default function AdminPanel() {
               <AdminMarketingSection
                 overview={overview}
                 onNavigate={selectSection}
-                onSaveSettings={saveAdminSettings}
+                onSaveSettings={handleSaveSettings}
                 onReload={reload}
                 pushToast={pushToast}
               />
@@ -1013,7 +1063,7 @@ export default function AdminPanel() {
                 onTabChange={(tab) => go(`admin:settings:${tab}`)}
                 onSyncSupabase={handleSyncSupabase}
                 syncingSupabase={syncingSupabase}
-                onSaveSettings={saveAdminSettings}
+                onSaveSettings={handleSaveSettings}
                 onSaveIthinkCredentials={saveIthinkCredentials}
                 onTestIthinkConnection={testIthinkConnection}
                 onUpdateUserRole={updateAdminCustomerRole}
@@ -1033,6 +1083,8 @@ export default function AdminPanel() {
                 onSyncSupabase={handleSyncSupabase}
                 syncingSupabase={syncingSupabase}
               />
+                )}
+              </Suspense>
             )}
           </div>
         </main>

@@ -1,3 +1,9 @@
+import {
+  DEFAULT_OFFER_CONFIG,
+  normalizeOfferConfig,
+  type StoreOfferConfig,
+} from './pricing'
+
 export interface IthinkShippingConfig {
   enabled: boolean
   environment: 'production' | 'staging'
@@ -80,6 +86,7 @@ export interface ExtendedStoreSettings {
     whatsappConnected: boolean
     whatsappNumber: string
   }
+  offers: StoreOfferConfig
 }
 
 export const DEFAULT_COURIER_NAMES = [
@@ -173,6 +180,10 @@ export const DEFAULT_STORE_SETTINGS: ExtendedStoreSettings = {
     metaPageId: '',
     whatsappConnected: false,
     whatsappNumber: '+91 95551 37346',
+  },
+  offers: {
+    ...DEFAULT_OFFER_CONFIG,
+    tiers: DEFAULT_OFFER_CONFIG.tiers.map((t) => ({ ...t })),
   },
 }
 
@@ -472,6 +483,7 @@ export function unpackStoreSettings(row: any): ExtendedStoreSettings {
         DEFAULT_STORE_SETTINGS.marketing.whatsappNumber,
       ),
     },
+    offers: normalizeOfferConfig(src.offers ?? packed?.offers),
   }
 }
 
@@ -547,6 +559,9 @@ export function packStoreSettings(
     appearance: { ...base.appearance, ...(input.appearance || {}) },
     seo: { ...base.seo, ...(input.seo || {}) },
     marketing: { ...base.marketing, ...(input.marketing || {}) },
+    offers: normalizeOfferConfig(
+      input.offers ? { ...base.offers, ...input.offers } : base.offers,
+    ),
   }
 
   const packedEndpoint = JSON.stringify({
@@ -560,6 +575,7 @@ export function packStoreSettings(
     appearance: merged.appearance,
     seo: merged.seo,
     marketing: merged.marketing,
+    offers: merged.offers,
   })
 
   return {

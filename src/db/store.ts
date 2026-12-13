@@ -27,6 +27,7 @@ import {
   packStoreSettings,
   unpackStoreSettings,
 } from '../lib/storeSettings.ts'
+import { calculateCartOrderTotals } from '../lib/pricing.ts'
 import { db, withDbRetry } from './index.ts'
 import {
   type ProductVariantOption,
@@ -1574,7 +1575,20 @@ export async function createOrderInDb(input: CreateOrderInput) {
         0,
       )
       const shipping = 0
-      const total = subtotal + shipping
+      const paymentMethod = input.paymentMethod || 'Cash on Delivery'
+      const settingsCfg = await getStoreSettingsConfig()
+      const totals = calculateCartOrderTotals(
+        normalizedItems.map((item) => ({
+          unitPrice: item.unitPrice,
+          qty: item.qty,
+        })),
+        paymentMethod,
+        shipping,
+        settingsCfg.offers,
+      )
+      const discountCode = totals.discountCode
+      const discountAmount = totals.discountAmount
+      const total = totals.total
       const etaAt = new Date(Date.now() + 96 * 3600 * 1000)
 
       const nextOrderCode = await getNextOrderCode(tx as unknown as typeof db)
@@ -1590,11 +1604,13 @@ export async function createOrderInDb(input: CreateOrderInput) {
           customerName: input.customerName.trim() || 'HARBAN Customer',
           phone: (input.phone || '').trim(),
           shippingAddress: input.shippingAddress ?? null,
-          paymentMethod: input.paymentMethod || 'Cash on Delivery',
+          paymentMethod,
           paymentStatus: input.paymentStatus || 'pending',
           razorpayOrderId: input.razorpayOrderId ?? null,
           razorpayPaymentId: input.razorpayPaymentId ?? null,
           subtotal,
+          discountCode,
+          discountAmount,
           shipping,
           total,
           status: 0,
@@ -1749,6 +1765,82 @@ export async function createOrderInDb(input: CreateOrderInput) {
       { cause: error },
     )
   }
+}
+
+export async function computeCartPricingInDb(
+  rawItems: { productId: string; qty: number; variantLabel?: string | null; sku?: string | null }[],
+  paymentMethod?: string | null,
+) {
+  if (!Array.isArray(rawItems) || rawItems.length === 0) {
+    return calculateCartOrderTotals([], paymentMethod, 0)
+  }
+
+  const mergedRaw = new Map<
+    string,
+    { productId: string; qty: number; variantLabel?: string | null; sku?: string | null }
+  >()
+  for (const item of rawItems) {
+    const qty = Math.floor(Number(item.qty) || 0)
+    if (!item.productId || qty < 1) continue
+    const key = `${item.productId}::${item.variantLabel || ''}::${item.sku || ''}`
+    const existing = mergedRaw.get(key)
+    if (existing) {
+      existing.qty += qty
+    } else {
+      mergedRaw.set(key, {
+        productId: String(item.productId),
+        qty,
+        variantLabel: item.variantLabel ?? null,
+        sku: item.sku ?? null,
+      })
+    }
+  }
+
+  const productIds = Array.from(
+    new Set(Array.from(mergedRaw.values()).map((i) => i.productId).filter(Boolean)),
+  )
+  if (productIds.length === 0) {
+    return calculateCartOrderTotals([], paymentMethod, 0)
+  }
+
+  const rows = await db
+    .select()
+    .from(products)
+    .where(inArray(products.id, productIds))
+  const byId = new Map(rows.map((p) => [p.id, p]))
+
+  const pricedItems: { unitPrice: number; qty: number; mrp: number }[] = []
+  for (const item of mergedRaw.values()) {
+    const prod = byId.get(item.productId)
+    if (!prod || !prod.isActive) continue
+    const variantsList = Array.isArray(prod.variants) ? prod.variants : []
+    const matchedVariant = item.variantLabel
+      ? variantsList.find((v) => {
+          const label = v.label || [v.size, v.color].filter(Boolean).join(' / ')
+          return (
+            v.isActive !== false &&
+            (label === item.variantLabel || (item.sku && v.sku === item.sku))
+          )
+        })
+      : null
+    const unitPrice = matchedVariant
+      ? Math.max(0, Math.round(Number(matchedVariant.price ?? prod.price)))
+      : prod.price
+    const mrp = matchedVariant && Number(matchedVariant.mrp) > 0
+      ? Number(matchedVariant.mrp)
+      : prod.mrp
+    pricedItems.push({ unitPrice, qty: item.qty, mrp })
+  }
+
+  const settingsCfg = await getStoreSettingsConfig()
+  return calculateCartOrderTotals(pricedItems, paymentMethod, 0, settingsCfg.offers)
+}
+
+export async function computeCartSubtotalInDb(
+  rawItems: { productId: string; qty: number; variantLabel?: string | null; sku?: string | null }[],
+): Promise<number> {
+  const pricing = await computeCartPricingInDb(rawItems, null)
+  return pricing.subtotal
 }
 
 export async function getOrdersForCustomer(userId: number, email: string) {

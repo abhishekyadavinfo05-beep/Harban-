@@ -6,6 +6,7 @@ import {
   products as seedProducts,
 } from '../data/products'
 import { packStoreSettings, unpackStoreSettings } from './storeSettings'
+import { calculateCartOrderTotals } from './pricing'
 
 const DEFAULT_SUPABASE_URL = 'https://yynubnoijafkzcengteb.supabase.co'
 const DEFAULT_SUPABASE_PUBLISHABLE_KEY =
@@ -483,6 +484,7 @@ export async function sbGetStorefront(includeInactive = false) {
           },
           appearance: parsedSettings.appearance,
           seo: parsedSettings.seo,
+          offers: parsedSettings.offers,
         }
       : null,
     payments: {
@@ -1438,14 +1440,12 @@ export async function sbCreateAdminOrder(payload: any) {
   if (prodErr) throw new Error(prodErr.message)
   const prodMap = new Map((catalogRows || []).map((p: any) => [p.id, p]))
 
-  let subtotal = 0
   const itemsOut: any[] = []
   for (const raw of rawItems) {
     const pid = String(raw.productId || raw.id)
     const prod = prodMap.get(pid)
     if (!prod) throw new Error(`Product ${pid} not found.`)
     const qty = Math.max(1, Number(raw.qty) || 1)
-    subtotal += prod.price * qty
     itemsOut.push({
       id: prod.id,
       name: prod.name,
@@ -1474,6 +1474,18 @@ export async function sbCreateAdminOrder(payload: any) {
   const initialStageNum = ORDER_STATUS_TO_STAGE[initialStatus] ?? 0
   const initialPaymentMethod = String(payload.paymentMethod || 'Admin Manual')
   const initialPaymentStatus = String(payload.paymentStatus || 'pending').toLowerCase()
+  const { data: settingsRow } = await sb
+    .from('store_settings')
+    .select('*')
+    .eq('id', 'default')
+    .maybeSingle()
+  const offerConfig = settingsRow ? unpackStoreSettings(settingsRow).offers : null
+  const totals = calculateCartOrderTotals(
+    itemsOut,
+    initialPaymentMethod,
+    0,
+    offerConfig,
+  )
 
   const { data: inserted, error: ordErr } = await sb
     .from('orders')
@@ -1487,9 +1499,11 @@ export async function sbCreateAdminOrder(payload: any) {
       shipping_address: payload.shippingAddress || null,
       payment_method: initialPaymentMethod,
       payment_status: initialPaymentStatus,
-      subtotal,
+      subtotal: totals.subtotal,
+      discount_code: totals.discountCode,
+      discount_amount: totals.discountAmount,
       shipping: 0,
-      total: subtotal,
+      total: totals.total,
       status: initialStageNum,
       status_label:
         initialStatus === 'pending'
@@ -1547,7 +1561,7 @@ export async function sbCreateAdminOrder(payload: any) {
         order_code: orderCode,
         provider: initialPaymentMethod.toLowerCase().includes('razorpay') ? 'razorpay' : 'cod',
         method: initialPaymentMethod,
-        amount: subtotal,
+        amount: totals.total,
         currency: 'INR',
         status: initialPaymentStatus,
         signature_verified: initialPaymentStatus === 'paid',

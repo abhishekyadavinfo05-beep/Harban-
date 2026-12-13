@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react'
 import { BadgeCheck, ChevronLeft, ChevronRight, MessageSquarePlus } from 'lucide-react'
 import { SectionHead, Stars } from './ui'
-import ReviewComposer from './ReviewComposer'
 import { sliderTestimonials } from '../data/products'
 import { useShop } from '../store/shop'
+
+const ReviewComposer = lazy(() => import('./ReviewComposer'))
 
 /* ----------------------------------------------- scrolling stat strip */
 
@@ -298,16 +299,24 @@ export function Reviews({
 
       {writing && (
         <div className="mb-5">
-          <ReviewComposer
-            title="Share Your HARBAN Experience"
-            onSubmitted={() => {
-              setWriting(false)
-              setAnimate(false)
-              setIndex(0)
-              holdAutoplay()
-            }}
-            onCancel={() => setWriting(false)}
-          />
+          <Suspense
+            fallback={
+              <div className="bg-white rounded-2xl border border-black/5 p-6 text-sm text-neutral-500">
+                Loading review form...
+              </div>
+            }
+          >
+            <ReviewComposer
+              title="Share Your HARBAN Experience"
+              onSubmitted={() => {
+                setWriting(false)
+                setAnimate(false)
+                setIndex(0)
+                holdAutoplay()
+              }}
+              onCancel={() => setWriting(false)}
+            />
+          </Suspense>
         </div>
       )}
 

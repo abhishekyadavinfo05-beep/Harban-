@@ -10,6 +10,7 @@ import {
   X,
 } from 'lucide-react'
 import Img from './Img'
+import BundleOfferSelector from './BundleOfferSelector'
 import ProductCard, { ProductRow } from './ProductCard'
 import { Reviews } from './Trust'
 import { SectionHead, Stars } from './ui'
@@ -19,6 +20,13 @@ import {
   formatINR,
   useShop,
 } from '../store/shop'
+import {
+  calculateLineBundlePricing,
+  formatDiscountLabel,
+  getMaxBundleDiscountPct,
+  getNextBundleTierForQty,
+  isPrepaidEligible,
+} from '../lib/pricing'
 import { matchesSearch } from '../lib/search'
 
 /* -------------------------------------------------------- cart drawer */
@@ -31,7 +39,12 @@ export function CartDrawer() {
     setQty,
     removeFromCart,
     trackCheckoutStarted,
+    cartCount,
     subtotal,
+    bundleDiscountPct,
+    bundleDiscountAmount,
+    afterBundleSubtotal,
+    offerConfig,
     freeShipThreshold,
     go,
   } = useShop()
@@ -39,7 +52,14 @@ export function CartDrawer() {
   if (!cartOpen) return null
 
   const freeShipTarget = Math.max(0, Number(freeShipThreshold ?? 1500))
-  const progress = freeShipTarget > 0 ? Math.min(100, (subtotal / freeShipTarget) * 100) : 100
+  const progress =
+    freeShipTarget > 0
+      ? Math.min(100, (afterBundleSubtotal / freeShipTarget) * 100)
+      : 100
+  const nextBundleTier = getNextBundleTierForQty(cartCount, offerConfig)
+  const maxBundlePct = getMaxBundleDiscountPct(offerConfig)
+  const hasBundleOffer = Boolean(offerConfig?.bundleEnabled && maxBundlePct > 0)
+  const showPrepaidRow = isPrepaidEligible(afterBundleSubtotal, offerConfig)
 
   return (
     <div className="fixed inset-0 z-[60]">
@@ -86,33 +106,75 @@ export function CartDrawer() {
           </div>
         ) : (
           <>
-            <div className="px-5 pt-3">
-              <p className="text-[12px] text-neutral-600">
-                {subtotal >= freeShipTarget ? (
-                  <span className="font-bold text-emerald-600">
-                    You have unlocked FREE shipping
-                  </span>
-                ) : (
-                  <>
-                    Add{' '}
-                    <span className="font-bold tabular-nums">
-                      {formatINR(freeShipTarget - subtotal)}
-                    </span>{' '}
-                    more for FREE shipping
-                  </>
-                )}
-              </p>
-              <div className="h-1.5 bg-neutral-100 rounded-full mt-2 overflow-hidden">
-                <div
-                  className="h-full bg-[#1D5CAD] rounded-full transition-all"
-                  style={{ width: `${progress}%` }}
-                />
+            <div className="px-5 pt-3 space-y-2.5">
+              <div>
+                <p className="text-[12px] text-neutral-600">
+                  {afterBundleSubtotal >= freeShipTarget ? (
+                    <span className="font-bold text-emerald-600">
+                      You have unlocked FREE express shipping
+                    </span>
+                  ) : (
+                    <>
+                      Add{' '}
+                      <span className="font-bold tabular-nums">
+                        {formatINR(freeShipTarget - afterBundleSubtotal)}
+                      </span>{' '}
+                      more for FREE express shipping
+                    </>
+                  )}
+                </p>
+                <div className="h-1.5 bg-neutral-100 rounded-full mt-1.5 overflow-hidden">
+                  <div
+                    className="h-full bg-[#1D5CAD] rounded-full transition-all"
+                    style={{ width: `${progress}%` }}
+                  />
+                </div>
               </div>
+
+              {hasBundleOffer && (
+                <div
+                  className={`rounded-xl px-3 py-2 text-[11.5px] font-semibold border ${
+                    bundleDiscountAmount > 0
+                      ? 'bg-emerald-50 border-emerald-200/80 text-emerald-800'
+                      : 'bg-[#1D5CAD]/[0.06] border-[#1D5CAD]/20 text-[#0C1B2E]'
+                  }`}
+                >
+                  {!nextBundleTier && bundleDiscountPct > 0 ? (
+                    <span>
+                      Max <strong>{bundleDiscountPct}% Bundle OFF</strong> applied across your{' '}
+                      {cartCount} items!
+                    </span>
+                  ) : bundleDiscountPct > 0 && nextBundleTier ? (
+                    <span>
+                      <strong>{bundleDiscountPct}% Bundle OFF</strong> unlocked! Add{' '}
+                      {nextBundleTier.minQty - cartCount} more item
+                      {nextBundleTier.minQty - cartCount > 1 ? 's' : ''} for{' '}
+                      <strong>{nextBundleTier.discountPct}% OFF</strong>.
+                    </span>
+                  ) : nextBundleTier ? (
+                    <span>
+                      Bundle Offer: Add any{' '}
+                      <strong>
+                        {nextBundleTier.minQty - cartCount} more item
+                        {nextBundleTier.minQty - cartCount > 1 ? 's' : ''}
+                      </strong>{' '}
+                      for <strong>{nextBundleTier.discountPct}% OFF</strong>
+                      {maxBundlePct > nextBundleTier.discountPct
+                        ? ` (up to ${maxBundlePct}% OFF)`
+                        : ''}
+                      .
+                    </span>
+                  ) : null}
+                </div>
+              )}
             </div>
 
             <div className="flex-1 overflow-y-auto px-5 py-4 space-y-4">
               {cart.map((item) => (
-                <div key={item.id} className="flex gap-3 bg-neutral-50 rounded-xl p-3">
+                <div
+                  key={`${item.id}::${item.variantLabel || ''}`}
+                  className="flex gap-3 bg-neutral-50 rounded-xl p-3"
+                >
                   <button
                     type="button"
                     onClick={() => go(`product:${item.id}`)}
@@ -132,13 +194,38 @@ export function CartDrawer() {
                     >
                       {item.name}
                     </button>
-                    <p className="text-[12.5px] text-neutral-500 mt-0.5 tabular-nums">
-                      {formatINR(item.price)}
-                    </p>
+                    {item.variantLabel && (
+                      <p className="text-[11px] text-neutral-500 mt-0.5">
+                        {item.variantLabel}
+                      </p>
+                    )}
+                    <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                      <span className="text-[12.5px] text-neutral-500 tabular-nums">
+                        {formatINR(item.price)}
+                      </span>
+                      {hasBundleOffer && nextBundleTier && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setQty(
+                              item.id,
+                              item.qty + (nextBundleTier.minQty - cartCount),
+                              item.variantLabel,
+                            )
+                          }
+                          className="text-[10.5px] font-bold text-[#1D5CAD] hover:underline cursor-pointer"
+                        >
+                          +{nextBundleTier.minQty - cartCount} for{' '}
+                          {nextBundleTier.discountPct}% OFF
+                        </button>
+                      )}
+                    </div>
                     <div className="flex items-center justify-between mt-2">
                       <div className="inline-flex items-center gap-1 bg-white rounded-full border border-black/10 px-1">
                         <button
-                          onClick={() => setQty(item.id, item.qty - 1)}
+                          onClick={() =>
+                            setQty(item.id, item.qty - 1, item.variantLabel)
+                          }
                           className="grid place-items-center w-6 h-6 rounded-full hover:bg-neutral-100 cursor-pointer"
                           aria-label="Decrease quantity"
                         >
@@ -148,7 +235,9 @@ export function CartDrawer() {
                           {item.qty}
                         </span>
                         <button
-                          onClick={() => setQty(item.id, item.qty + 1)}
+                          onClick={() =>
+                            setQty(item.id, item.qty + 1, item.variantLabel)
+                          }
                           className="grid place-items-center w-6 h-6 rounded-full hover:bg-neutral-100 cursor-pointer"
                           aria-label="Increase quantity"
                         >
@@ -160,7 +249,9 @@ export function CartDrawer() {
                           {formatINR(item.price * item.qty)}
                         </span>
                         <button
-                          onClick={() => removeFromCart(item.id)}
+                          onClick={() =>
+                            removeFromCart(item.id, item.variantLabel)
+                          }
                           className="text-neutral-400 hover:text-red-500 transition cursor-pointer"
                           aria-label={`Remove ${item.name}`}
                         >
@@ -178,13 +269,29 @@ export function CartDrawer() {
                 <span className="text-neutral-600">Subtotal</span>
                 <span className="font-bold tabular-nums">{formatINR(subtotal)}</span>
               </div>
+              {bundleDiscountAmount > 0 && (
+                <div className="flex justify-between text-[13px] mt-1 text-emerald-700 font-semibold">
+                  <span>
+                    Bundle Offer ({bundleDiscountPct}% OFF · {cartCount} items)
+                  </span>
+                  <span className="font-bold tabular-nums">
+                    - {formatINR(bundleDiscountAmount)}
+                  </span>
+                </div>
+              )}
               <div className="flex justify-between text-[13.5px] mt-1">
                 <span className="text-neutral-600">Shipping</span>
                 <span className="font-bold text-[#174A8B]">FREE</span>
               </div>
+              {showPrepaidRow && (
+                <div className="flex justify-between text-[12px] mt-1 text-emerald-700 font-semibold">
+                  <span>Prepaid Offer</span>
+                  <span>Extra ₹{offerConfig.prepaidDiscountInr} OFF at checkout</span>
+                </div>
+              )}
               <div className="flex justify-between font-display font-black text-lg mt-2 pt-2 border-t border-black/5">
                 <span>Total</span>
-                <span className="tabular-nums">{formatINR(subtotal)}</span>
+                <span className="tabular-nums">{formatINR(afterBundleSubtotal)}</span>
               </div>
               <button
                 onClick={() => {
@@ -214,7 +321,7 @@ export function CartDrawer() {
 /* --------------------------------------------------------- quick view */
 
 export function QuickView() {
-  const { quickView, setQuickView, addToCart, buyNow } = useShop()
+  const { quickView, setQuickView, addToCart, buyNow, offerConfig } = useShop()
   const [active, setActive] = useState(0)
   const [qty, setQty] = useState(1)
   const [variantIdx, setVariantIdx] = useState(0)
@@ -371,51 +478,78 @@ export function QuickView() {
               ))}
             </ul>
 
-            <div className="flex items-center gap-3 mt-5">
-              <div className="inline-flex items-center gap-1 bg-neutral-100 rounded-full px-2 py-1.5">
-                <button
-                  onClick={() => setQty(Math.max(1, qty - 1))}
-                  className="grid place-items-center w-7 h-7 rounded-full bg-white"
-                  aria-label="Decrease quantity"
-                >
-                  <Minus size={13} />
-                </button>
-                <span className="font-bold w-6 text-center text-[14px] tabular-nums">{qty}</span>
-                <button
-                  onClick={() =>
-                    setQty(
-                      Math.min(typeof activeStock === 'number' ? Math.max(1, activeStock) : 99, qty + 1),
-                    )
-                  }
-                  className="grid place-items-center w-7 h-7 rounded-full bg-white"
-                  aria-label="Increase quantity"
-                >
-                  <Plus size={13} />
-                </button>
-              </div>
-              <button
-                disabled={activeStock === 0}
-                onClick={() => {
-                  addToCart(p, qty, 'add_to_cart', selectedVariant)
-                  close()
-                }}
-                className="flex-1 inline-flex items-center justify-center gap-2 bg-[#0C1B2E] hover:bg-[#1D5CAD] disabled:bg-neutral-300 disabled:text-neutral-600 text-white text-[13.5px] font-bold py-3 rounded-xl transition"
-              >
-                <ShoppingCart size={16} />{' '}
-                {activeStock === 0 ? 'Out of Stock' : 'Add to Cart'}
-              </button>
-            </div>
+            <BundleOfferSelector
+              unitPrice={activePrice}
+              mrp={activeMrp}
+              qty={qty}
+              maxStock={activeStock}
+              onSelectQty={(nextQty) => setQty(nextQty)}
+              compact
+            />
 
-            <button
-              disabled={activeStock === 0}
-              onClick={() => {
-                buyNow(p, qty, selectedVariant)
-                close()
-              }}
-              className="mt-2 w-full bg-[#1D5CAD] hover:bg-[#16467E] disabled:opacity-50 text-white text-[13.5px] font-bold py-3 rounded-xl transition"
-            >
-              Buy Now
-            </button>
+            {(() => {
+              const qvBundle = calculateLineBundlePricing(activePrice, qty, activeMrp, offerConfig)
+              return (
+                <>
+                  <div className="flex items-center gap-3 mt-4">
+                    <div className="inline-flex items-center gap-1 bg-neutral-100 rounded-full px-2 py-1.5">
+                      <button
+                        onClick={() => setQty(Math.max(1, qty - 1))}
+                        className="grid place-items-center w-7 h-7 rounded-full bg-white cursor-pointer"
+                        aria-label="Decrease quantity"
+                      >
+                        <Minus size={13} />
+                      </button>
+                      <span className="font-bold w-6 text-center text-[14px] tabular-nums">{qty}</span>
+                      <button
+                        onClick={() =>
+                          setQty(
+                            Math.min(
+                              typeof activeStock === 'number'
+                                ? Math.max(1, activeStock)
+                                : 99,
+                              qty + 1,
+                            ),
+                          )
+                        }
+                        className="grid place-items-center w-7 h-7 rounded-full bg-white cursor-pointer"
+                        aria-label="Increase quantity"
+                      >
+                        <Plus size={13} />
+                      </button>
+                    </div>
+                    <button
+                      disabled={activeStock === 0}
+                      onClick={() => {
+                        addToCart(p, qty, 'add_to_cart', selectedVariant)
+                        close()
+                      }}
+                      className="flex-1 inline-flex items-center justify-center gap-2 bg-[#0C1B2E] hover:bg-[#1D5CAD] disabled:bg-neutral-300 disabled:text-neutral-600 text-white text-[13.5px] font-bold py-3 rounded-xl transition cursor-pointer tabular-nums"
+                    >
+                      <ShoppingCart size={16} />{' '}
+                      {activeStock === 0
+                        ? 'Out of Stock'
+                        : qvBundle.bundleDiscount > 0
+                          ? `Add ${qty} · ${formatINR(qvBundle.lineTotal)}`
+                          : 'Add to Cart'}
+                    </button>
+                  </div>
+
+                  <button
+                    disabled={activeStock === 0}
+                    onClick={() => {
+                      buyNow(p, qty, selectedVariant)
+                      close()
+                    }}
+                    className="mt-2 w-full bg-[#1D5CAD] hover:bg-[#16467E] disabled:opacity-50 text-white text-[13.5px] font-bold py-3 rounded-xl transition cursor-pointer tabular-nums"
+                  >
+                    {qvBundle.bundleDiscount > 0
+                      ? `Buy Now (${qty} Pack) · ${formatINR(qvBundle.lineTotal)}`
+                      : 'Buy Now'}
+                  </button>
+                </>
+              )
+            })()}
 
             {p.meeshoUrl && (
               <a
@@ -837,6 +971,24 @@ export function OrderConfirmed() {
             {lastOrder.paymentMethod || 'Cash on Delivery'}
           </span>
         </div>
+        {Number(lastOrder.discountAmount) > 0 && (
+          <>
+            <div className="flex justify-between items-center mt-2">
+              <span className="text-[12.5px] text-neutral-500">Items Subtotal</span>
+              <span className="font-bold text-[13.5px] tabular-nums">
+                {formatINR(lastOrder.subtotal ?? lastOrder.total)}
+              </span>
+            </div>
+            <div className="flex justify-between items-center mt-2 text-emerald-700">
+              <span className="text-[12.5px] font-semibold">
+                {formatDiscountLabel(lastOrder.discountCode)}
+              </span>
+              <span className="font-bold text-[13.5px] tabular-nums">
+                - {formatINR(lastOrder.discountAmount)}
+              </span>
+            </div>
+          </>
+        )}
         <div className="flex justify-between items-center mt-2">
           <span className="text-[12.5px] text-neutral-500">Total paid</span>
           <span className="font-bold text-[13.5px]">

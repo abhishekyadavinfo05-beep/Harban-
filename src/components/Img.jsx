@@ -6,7 +6,13 @@ import { useState } from 'react'
 const FALLBACK_ORIGIN =
   'https://61w8zr-2vdilh1kx-arcadawebapps4.vercel.app'
 
-export default function Img({ src, alt = '', className = '', ...rest }) {
+export default function Img({
+  src,
+  alt = '',
+  className = '',
+  loading = 'lazy',
+  ...rest
+}) {
   const [failed, setFailed] = useState(false)
   const resolved = failed ? `${FALLBACK_ORIGIN}${src}` : src
 
@@ -14,6 +20,7 @@ export default function Img({ src, alt = '', className = '', ...rest }) {
     <img
       src={resolved}
       alt={alt}
+      loading={loading}
       decoding="async"
       onError={() => setFailed(true)}
       className={className}

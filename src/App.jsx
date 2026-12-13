@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Suspense, lazy, useMemo, useState } from 'react'
 import { Mail, MapPin, Phone, Send } from 'lucide-react'
 import Header from './components/Header'
 import Hero from './components/Hero'
@@ -13,30 +13,49 @@ import {
   Toasts,
   TrackOrder,
 } from './components/Drawers'
-import ProductPage from './components/ProductPage'
 import ProductSlider from './components/ProductSlider'
-import CheckoutPage from './components/CheckoutPage'
-import OrdersPage from './components/OrdersPage'
-import AccountPage from './components/AccountPage'
-import AdminPanel from './components/AdminPanel'
 import { ProductRow } from './components/ProductCard'
 import { useShop } from './store/shop'
+
+const ProductPage = lazy(() => import('./components/ProductPage'))
+const CheckoutPage = lazy(() => import('./components/CheckoutPage'))
+const OrdersPage = lazy(() => import('./components/OrdersPage'))
+const AccountPage = lazy(() => import('./components/AccountPage'))
+const AdminPanel = lazy(() => import('./components/AdminPanel'))
+
+function PageFallback() {
+  return (
+    <div className="max-w-7xl mx-auto px-4 py-16">
+      <div className="h-7 w-48 rounded-lg bg-black/5 animate-pulse mb-4" />
+      <div className="h-64 w-full rounded-2xl bg-black/5 animate-pulse" />
+    </div>
+  )
+}
 
 function HomePage() {
   const { go, products } = useShop()
   /* featured products first, then best-reviewed trimmers and groomers */
-  const bestsellers = [...products]
-    .filter((p) => p.category !== 'accessories')
-    .sort(
-      (a, b) =>
-        (b.isFeatured ? 1 : 0) - (a.isFeatured ? 1 : 0) || b.reviews - a.reviews,
-    )
-    .slice(0, 6)
+  const bestsellers = useMemo(
+    () =>
+      [...products]
+        .filter((p) => p.category !== 'accessories')
+        .sort(
+          (a, b) =>
+            (b.isFeatured ? 1 : 0) - (a.isFeatured ? 1 : 0) ||
+            b.reviews - a.reviews,
+        )
+        .slice(0, 6),
+    [products],
+  )
 
   /* second product rail, shown above the reviews */
-  const topRated = [...products]
-    .filter((p) => p.category !== 'accessories')
-    .sort((a, b) => b.rating - a.rating || b.reviews - a.reviews)
+  const topRated = useMemo(
+    () =>
+      [...products]
+        .filter((p) => p.category !== 'accessories')
+        .sort((a, b) => b.rating - a.rating || b.reviews - a.reviews),
+    [products],
+  )
 
   return (
     <>
@@ -319,7 +338,15 @@ export default function App() {
   if (isAdminRoute && user?.role === 'admin') {
     return (
       <div className="min-h-screen bg-[#F1F1F1] overflow-x-clip">
-        <AdminPanel />
+        <Suspense
+          fallback={
+            <div className="min-h-screen grid place-items-center text-sm text-neutral-500">
+              Loading dashboard...
+            </div>
+          }
+        >
+          <AdminPanel />
+        </Suspense>
         <Toasts />
       </div>
     )
@@ -401,7 +428,9 @@ export default function App() {
   return (
     <div className="min-h-screen flex flex-col bg-[#f6f7f9] overflow-x-clip">
       <Header />
-      <main className="flex-1">{page}</main>
+      <main className="flex-1">
+        <Suspense fallback={<PageFallback />}>{page}</Suspense>
+      </main>
       <TrustMarquee />
       <Footer />
 

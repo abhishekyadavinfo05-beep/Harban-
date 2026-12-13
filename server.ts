@@ -1,3 +1,4 @@
+import compression from 'compression'
 import crypto from 'crypto'
 import dotenv from 'dotenv'
 import express from 'express'
@@ -27,6 +28,7 @@ import {
   addCustomerReviewInDb,
   addNewsletterSubscriber,
   cancelCustomerOrder,
+  computeCartPricingInDb,
   createOrderInDb,
   deleteCategoryFromDb,
   deleteDiscountFromDb,
@@ -49,6 +51,7 @@ import {
   upsertProductInDb,
   upsertStoreSettingsInDb,
 } from './src/db/store.ts'
+
 import {
   createAdminCustomerInDb,
   createEmailUser,
@@ -190,41 +193,103 @@ function getRazorpayConfig() {
 
 async function startServer() {
   const app = express()
+  app.use(compression({ threshold: 1024 }))
   app.use(express.json({ limit: '6mb' }))
+
+  // Fast browser caching for product & hero images (full original quality)
+  app.use(
+    '/images',
+    express.static(path.join(__dirname, 'public', 'images'), {
+      maxAge: '7d',
+      etag: true,
+    }),
+  )
+
+  // In-memory storefront cache (auto-invalidated on any admin/order/review write)
+  const STOREFRONT_CACHE_TTL_MS = 60_000
+  let storefrontCache: { payload: any; expiresAt: number } | null = null
+  let storefrontInflight: Promise<any> | null = null
+
+  const invalidateStorefrontCache = () => {
+    storefrontCache = null
+    storefrontInflight = null
+  }
+
+  const buildStorefrontPayload = async () => {
+    const [data, settingsCfg] = await Promise.all([
+      getStorefrontData(),
+      getStoreSettingsConfig(),
+    ])
+    const rzp = getRazorpayConfig()
+    return {
+      ...data,
+      settings: {
+        storeName: settingsCfg.storeName,
+        supportEmail: settingsCfg.supportEmail,
+        supportPhone: settingsCfg.supportPhone,
+        freeShippingThreshold: settingsCfg.freeShippingThreshold,
+        lowStockThreshold: settingsCfg.lowStockThreshold,
+        general: settingsCfg.general,
+        payments: settingsCfg.payments,
+        shipping: {
+          freeShippingMin: settingsCfg.shipping.freeShippingMin,
+          standardCharge: settingsCfg.shipping.standardCharge,
+        },
+        appearance: settingsCfg.appearance,
+        seo: settingsCfg.seo,
+        offers: settingsCfg.offers,
+      },
+      payments: {
+        razorpayEnabled:
+          rzp.enabled && settingsCfg.payments.razorpayEnabled !== false,
+        razorpayMode: rzp.mode,
+        razorpayConfigured: rzp.hasCredentials,
+      },
+    }
+  }
+
+  const getCachedStorefrontPayload = async () => {
+    const now = Date.now()
+    if (storefrontCache && storefrontCache.expiresAt > now) {
+      return storefrontCache.payload
+    }
+    if (!storefrontInflight) {
+      storefrontInflight = buildStorefrontPayload()
+        .then((payload) => {
+          storefrontCache = {
+            payload,
+            expiresAt: Date.now() + STOREFRONT_CACHE_TTL_MS,
+          }
+          return payload
+        })
+        .finally(() => {
+          storefrontInflight = null
+        })
+    }
+    return storefrontInflight
+  }
+
+  app.use((req, res, next) => {
+    if (
+      req.method !== 'GET' &&
+      req.method !== 'HEAD' &&
+      (req.path.startsWith('/api/admin') ||
+        req.path === '/api/reviews' ||
+        req.path === '/api/orders' ||
+        req.path.startsWith('/api/orders/'))
+    ) {
+      invalidateStorefrontCache()
+      res.on('finish', invalidateStorefrontCache)
+    }
+    next()
+  })
 
   /* --------------------------------------------------- public storefront */
   app.get('/api/storefront', async (_req, res) => {
     try {
-      res.setHeader('Cache-Control', 'no-store')
-      const [data, settingsCfg] = await Promise.all([
-        getStorefrontData(),
-        getStoreSettingsConfig(),
-      ])
-      const rzp = getRazorpayConfig()
-      res.json({
-        ...data,
-        settings: {
-          storeName: settingsCfg.storeName,
-          supportEmail: settingsCfg.supportEmail,
-          supportPhone: settingsCfg.supportPhone,
-          freeShippingThreshold: settingsCfg.freeShippingThreshold,
-          lowStockThreshold: settingsCfg.lowStockThreshold,
-          general: settingsCfg.general,
-          payments: settingsCfg.payments,
-          shipping: {
-            freeShippingMin: settingsCfg.shipping.freeShippingMin,
-            standardCharge: settingsCfg.shipping.standardCharge,
-          },
-          appearance: settingsCfg.appearance,
-          seo: settingsCfg.seo,
-        },
-        payments: {
-          razorpayEnabled:
-            rzp.enabled && settingsCfg.payments.razorpayEnabled !== false,
-          razorpayMode: rzp.mode,
-          razorpayConfigured: rzp.hasCredentials,
-        },
-      })
+      res.setHeader('Cache-Control', 'public, max-age=15, stale-while-revalidate=60')
+      const payload = await getCachedStorefrontPayload()
+      res.json(payload)
     } catch (error: any) {
       res
         .status(500)
@@ -728,10 +793,26 @@ async function startServer() {
         })
       }
       try {
-        const amount = Math.max(
-          100,
-          Math.round((Number(req.body?.amount) || 0) * 100),
-        )
+        let payableInr = Math.max(1, Math.round(Number(req.body?.amount) || 0))
+        let discountAmount = 0
+        let discountCode: string | null = null
+        if (Array.isArray(req.body?.items) && req.body.items.length > 0) {
+          const totals = await computeCartPricingInDb(
+            req.body.items.map((i: any) => ({
+              productId: String(i.id || i.productId || ''),
+              qty: Number(i.qty) || 1,
+              variantLabel: typeof i.variantLabel === 'string' ? i.variantLabel : null,
+              sku: typeof i.sku === 'string' ? i.sku : null,
+            })),
+            'Razorpay Online',
+          )
+          if (totals.subtotal > 0) {
+            payableInr = Math.max(1, totals.total)
+            discountAmount = totals.discountAmount
+            discountCode = totals.discountCode
+          }
+        }
+        const amount = Math.max(100, payableInr * 100)
         const receipt = `rcpt_${Date.now()}`
 
         if (rzp.hasCredentials) {
@@ -751,6 +832,8 @@ async function startServer() {
               payment_capture: 1,
               notes: {
                 store: 'HARBAN',
+                ...(discountAmount > 0 ? { discount_inr: `INR ${discountAmount}` } : {}),
+                ...(discountCode ? { discount_code: discountCode } : {}),
                 ...(req.body?.customerEmail
                   ? { email: String(req.body.customerEmail) }
                   : {}),
@@ -773,6 +856,9 @@ async function startServer() {
             keyId: rzp.keyId,
             orderId: rzpData.id,
             amount: rzpData.amount,
+            amountInr: payableInr,
+            discountAmount,
+            discountCode,
             currency: rzpData.currency || 'INR',
           })
         }
@@ -784,6 +870,9 @@ async function startServer() {
           hasCredentials: false,
           orderId: `order_test_${Date.now()}`,
           amount,
+          amountInr: payableInr,
+          discountAmount,
+          discountCode,
           currency: 'INR',
         })
       } catch (error: any) {
@@ -1904,8 +1993,25 @@ async function startServer() {
     app.use(vite.middlewares)
   } else {
     const distDir = path.join(__dirname, 'dist')
-    app.use(express.static(distDir))
+    app.use(
+      '/assets',
+      express.static(path.join(distDir, 'assets'), {
+        maxAge: '1y',
+        immutable: true,
+      }),
+    )
+    app.use(
+      express.static(distDir, {
+        maxAge: '7d',
+        setHeaders(res, filePath) {
+          if (filePath.endsWith('index.html')) {
+            res.setHeader('Cache-Control', 'no-cache')
+          }
+        },
+      }),
+    )
     app.get('*', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-cache')
       res.sendFile(path.join(distDir, 'index.html'))
     })
   }
@@ -1913,6 +2019,8 @@ async function startServer() {
   const port = 3000
   app.listen(port, '0.0.0.0', () => {
     console.log(`HARBAN server listening on http://0.0.0.0:${port}`)
+    // Pre-warm storefront cache in the background so first visitor gets instant response
+    void getCachedStorefrontPayload().catch(() => {})
   })
 }
 

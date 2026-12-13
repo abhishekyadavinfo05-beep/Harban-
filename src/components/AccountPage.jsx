@@ -22,6 +22,7 @@ import {
 import Img from './Img'
 import AdminPanel from './AdminPanel'
 import { ORDER_STAGES, formatINR, useShop } from '../store/shop'
+import { formatDiscountLabel } from '../lib/pricing'
 
 function getInitials(name = 'H') {
   const parts = name.trim().split(/\s+/).filter(Boolean)
@@ -830,6 +831,12 @@ export default function AccountPage({ initialTab = 'orders' }) {
                                   {formatINR(order.subtotal)}
                                 </strong>
                               </p>
+                              {Number(order.discountAmount) > 0 && (
+                                <p className="text-emerald-700">
+                                  {formatDiscountLabel(order.discountCode)}:{' '}
+                                  <strong>- {formatINR(order.discountAmount)}</strong>
+                                </p>
+                              )}
                               <p>
                                 Shipping:{' '}
                                 <strong className="text-emerald-700">FREE</strong>

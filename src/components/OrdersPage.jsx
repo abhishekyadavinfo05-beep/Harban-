@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import Img from './Img'
 import { ORDER_STAGES, formatINR, useShop } from '../store/shop'
+import { formatDiscountLabel } from '../lib/pricing'
 
 function formatDate(value, options, fallback = '—') {
   if (!value) return fallback
@@ -316,7 +317,7 @@ function OrderTrackingCard({
               </p>
               {Number(order.discountAmount) > 0 && (
                 <p className="text-emerald-700">
-                  Discount{order.discountCode ? ` (${order.discountCode})` : ''}:{' '}
+                  {formatDiscountLabel(order.discountCode)}:{' '}
                   <strong>- {formatINR(order.discountAmount)}</strong>
                 </p>
               )}

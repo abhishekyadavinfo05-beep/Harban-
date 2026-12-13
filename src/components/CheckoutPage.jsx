@@ -16,6 +16,11 @@ import {
 } from 'lucide-react'
 import Img from './Img'
 import { FREE_SHIP_THRESHOLD, formatINR, useShop } from '../store/shop'
+import {
+  calculateCartOrderTotals,
+  getNextBundleTierForQty,
+  isPrepaidEligible,
+} from '../lib/pricing'
 
 function normalizeClientPhone(raw) {
   const digits = String(raw || '').replace(/\D/g, '')
@@ -36,6 +41,7 @@ export default function CheckoutPage() {
     subtotal,
     payments,
     storeSettings,
+    offerConfig,
     freeShipThreshold,
     user,
     go,
@@ -77,9 +83,18 @@ export default function CheckoutPage() {
   )
   const normalizedPhone = normalizeClientPhone(phone)
   const isPhoneValid = /^[1-9]\d{9}$/.test(normalizedPhone)
+  const pricing = calculateCartOrderTotals(cart, paymentMethod, 0, offerConfig)
+  const payableTotal = pricing.total
+  const afterBundleSubtotal = pricing.afterBundleSubtotal
+  const prepaidEligible = isPrepaidEligible(afterBundleSubtotal, offerConfig)
+  const prepaidAmt = offerConfig.prepaidDiscountInr
+  const discountBundleTiers = (offerConfig.tiers || []).filter(
+    (t) => t.enabled !== false && t.minQty >= 2 && t.discountPct > 0,
+  )
+  const nextCheckoutTier = getNextBundleTierForQty(pricing.itemCount, offerConfig)
   const progress =
     activeShipThreshold > 0
-      ? Math.min(100, (subtotal / activeShipThreshold) * 100)
+      ? Math.min(100, (afterBundleSubtotal / activeShipThreshold) * 100)
       : 100
 
   const payPrefs = storeSettings?.payments || {}
@@ -98,7 +113,14 @@ export default function CheckoutPage() {
           {
             id: 'Razorpay Online',
             label: 'Pay Online via Razorpay',
-            desc: 'Instant checkout with UPI (GPay, PhonePe, Paytm), Cards, NetBanking & Wallets.',
+            desc:
+              offerConfig.prepaidEnabled && prepaidAmt > 0
+                ? `Instant ${formatINR(prepaidAmt)} OFF on prepaid orders${
+                    offerConfig.prepaidMinOrder > 0
+                      ? ` above ${formatINR(offerConfig.prepaidMinOrder)}`
+                      : ''
+                  } — pay via UPI (GPay, PhonePe, Paytm), Cards, NetBanking & Wallets.`
+                : 'Pay securely via UPI (GPay, PhonePe, Paytm), Cards, NetBanking & Wallets.',
             badges: onlineBadges.length
               ? onlineBadges
               : ['UPI', 'Visa / Mastercard', 'RuPay', 'NetBanking'],
@@ -111,7 +133,10 @@ export default function CheckoutPage() {
           {
             id: 'Cash on Delivery',
             label: 'Cash on Delivery (COD)',
-            desc: 'Pay with cash or UPI at your doorstep. Zero extra charges.',
+            desc:
+              rzpEnabled && prepaidEligible
+                ? `Pay with cash or UPI at your doorstep. Pay online to save ${formatINR(prepaidAmt)}.`
+                : 'Pay with cash or UPI at your doorstep. Zero extra charges.',
             badges: [],
             icon: Banknote,
           },
@@ -172,9 +197,15 @@ export default function CheckoutPage() {
       ) {
         try {
           setPayStage('Initializing Razorpay...')
-          const rzpOrder = await createRazorpayOrder(subtotal, {
+          const rzpOrder = await createRazorpayOrder(payableTotal, {
             customerEmail: email.trim(),
             customerPhone: normalizedPhone,
+            items: cart.map((i) => ({
+              id: i.id,
+              qty: i.qty,
+              variantLabel: i.variantLabel || null,
+              sku: i.sku || null,
+            })),
           })
           rzpOrderId = rzpOrder?.orderId || null
 
@@ -603,6 +634,11 @@ export default function CheckoutPage() {
                             <p className="font-bold text-[14px] text-[#0C1B2E]">
                               {opt.label}
                             </p>
+                            {opt.id === 'Razorpay Online' && prepaidEligible && (
+                              <span className="text-[10.5px] font-extrabold uppercase tracking-wide px-2 py-0.5 rounded bg-emerald-600 text-white">
+                                Save {formatINR(prepaidAmt)}
+                              </span>
+                            )}
                             {opt.id === 'Razorpay Online' && (
                               <span className="text-[10.5px] font-bold uppercase tracking-wide px-2 py-0.5 rounded bg-[#1D5CAD]/10 text-[#1D5CAD]">
                                 {payments?.razorpayConfigured
@@ -645,7 +681,7 @@ export default function CheckoutPage() {
 
               <div className="mt-4">
                 <p className="text-[12px] text-neutral-600">
-                  {subtotal >= activeShipThreshold ? (
+                  {afterBundleSubtotal >= activeShipThreshold ? (
                     <span className="font-bold text-emerald-700">
                       Free express delivery unlocked on this order
                     </span>
@@ -653,7 +689,7 @@ export default function CheckoutPage() {
                     <>
                       Free shipping included · Add{' '}
                       <span className="font-bold tabular-nums">
-                        {formatINR(activeShipThreshold - subtotal)}
+                        {formatINR(activeShipThreshold - afterBundleSubtotal)}
                       </span>{' '}
                       for priority dispatch
                     </>
@@ -667,13 +703,76 @@ export default function CheckoutPage() {
                 </div>
               </div>
 
+              {offerConfig.bundleEnabled && discountBundleTiers.length > 0 && (
+                <div className="mt-4 rounded-2xl border border-[#E3E5EA] bg-[#FAF9F6] p-3.5">
+                  <div className="flex items-baseline justify-between gap-2 text-[12px] mb-2.5">
+                    <span className="font-display font-bold text-[#111317]">
+                      {offerConfig.heading}
+                    </span>
+                    {pricing.bundleDiscountPct > 0 && (
+                      <span className="text-[11.5px] font-bold text-[#8A641E] whitespace-nowrap">
+                        {pricing.bundleDiscountPct}% OFF Applied
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-[12px]">
+                    {discountBundleTiers.map((tier, idx) => {
+                      const isLast = idx === discountBundleTiers.length - 1
+                      const nextTier = isLast ? null : discountBundleTiers[idx + 1]
+                      const isTierActive = isLast
+                        ? pricing.itemCount >= tier.minQty
+                        : pricing.itemCount >= tier.minQty &&
+                          (!nextTier || pricing.itemCount < nextTier.minQty)
+                      return (
+                        <div
+                          key={tier.id || tier.minQty}
+                          className={`rounded-xl px-3 py-2 border transition ${
+                            isTierActive
+                              ? 'bg-[#12151B] border-[#C9A65B]/75 text-white font-semibold'
+                              : 'bg-white border-[#E4E6EB] text-[#4B5563]'
+                          }`}
+                        >
+                          <span>
+                            Any {tier.minQty}
+                            {isLast ? '+' : ''} items
+                          </span>
+                          <span
+                            className={`ml-1 font-bold ${
+                              isTierActive ? 'text-[#E6CA82]' : 'text-[#8A641E]'
+                            }`}
+                          >
+                            · {tier.discountPct}% OFF
+                          </span>
+                        </div>
+                      )
+                    })}
+                  </div>
+                  {nextCheckoutTier && (
+                    <p
+                      className={`text-[11.5px] font-medium mt-2 ${
+                        pricing.bundleDiscountPct > 0
+                          ? 'text-[#8A641E]'
+                          : 'text-[#4B5563]'
+                      }`}
+                    >
+                      {pricing.bundleDiscountPct > 0
+                        ? `${pricing.bundleDiscountPct}% Bundle OFF unlocked · Add ${nextCheckoutTier.minQty - pricing.itemCount} more item${nextCheckoutTier.minQty - pricing.itemCount > 1 ? 's' : ''} for ${nextCheckoutTier.discountPct}% OFF.`
+                        : `Add ${nextCheckoutTier.minQty - pricing.itemCount} more item${nextCheckoutTier.minQty - pricing.itemCount > 1 ? 's' : ''} to unlock ${nextCheckoutTier.discountPct}% OFF.`}
+                    </p>
+                  )}
+                </div>
+              )}
+
               <div className="mt-5 divide-y divide-black/5 max-h-[340px] overflow-y-auto pr-1">
                 {cart.map((item) => (
-                  <div key={item.id} className="py-3.5 first:pt-0 flex gap-3.5">
+                  <div
+                    key={`${item.id}::${item.variantLabel || ''}`}
+                    className="py-3.5 first:pt-0 flex gap-3.5"
+                  >
                     <button
                       type="button"
                       onClick={() => go(`product:${item.id}`)}
-                      className="shrink-0 rounded-xl overflow-hidden bg-[#EDF1F6] w-16 h-16 cursor-pointer"
+                      className="shrink-0 rounded-xl overflow-hidden bg-[#EAEAEA] w-16 h-16 cursor-pointer"
                     >
                       <Img
                         src={item.image}
@@ -701,7 +800,9 @@ export default function CheckoutPage() {
                         <div className="inline-flex items-center gap-1 bg-neutral-100 rounded-lg px-1 py-0.5">
                           <button
                             type="button"
-                            onClick={() => setQty(item.id, item.qty - 1)}
+                            onClick={() =>
+                              setQty(item.id, item.qty - 1, item.variantLabel)
+                            }
                             className="grid place-items-center w-6 h-6 rounded-md hover:bg-white transition cursor-pointer"
                             aria-label="Decrease quantity"
                           >
@@ -712,7 +813,9 @@ export default function CheckoutPage() {
                           </span>
                           <button
                             type="button"
-                            onClick={() => setQty(item.id, item.qty + 1)}
+                            onClick={() =>
+                              setQty(item.id, item.qty + 1, item.variantLabel)
+                            }
                             className="grid place-items-center w-6 h-6 rounded-md hover:bg-white transition cursor-pointer"
                             aria-label="Increase quantity"
                           >
@@ -725,7 +828,9 @@ export default function CheckoutPage() {
                           </span>
                           <button
                             type="button"
-                            onClick={() => removeFromCart(item.id)}
+                            onClick={() =>
+                              removeFromCart(item.id, item.variantLabel)
+                            }
                             className="text-neutral-400 hover:text-red-500 transition cursor-pointer"
                             aria-label={`Remove ${item.name}`}
                           >
@@ -742,16 +847,52 @@ export default function CheckoutPage() {
                 <div className="flex justify-between">
                   <span className="text-neutral-600">Subtotal</span>
                   <span className="font-bold tabular-nums">
-                    {formatINR(subtotal)}
+                    {formatINR(pricing.subtotal)}
                   </span>
                 </div>
+                {pricing.bundleDiscountAmount > 0 && (
+                  <div className="flex justify-between text-emerald-700">
+                    <span className="font-semibold">
+                      Bundle Offer ({pricing.bundleDiscountPct}% OFF · {pricing.itemCount} items)
+                    </span>
+                    <span className="font-bold tabular-nums">
+                      - {formatINR(pricing.bundleDiscountAmount)}
+                    </span>
+                  </div>
+                )}
+                {pricing.prepaidDiscountAmount > 0 ? (
+                  <div className="flex justify-between text-emerald-700">
+                    <span className="font-semibold">
+                      Prepaid Instant Off ({pricing.prepaidCode || offerConfig.prepaidCode})
+                    </span>
+                    <span className="font-bold tabular-nums">
+                      - {formatINR(pricing.prepaidDiscountAmount)}
+                    </span>
+                  </div>
+                ) : (
+                  rzpEnabled &&
+                  prepaidEligible && (
+                    <div className="flex items-center justify-between gap-2 rounded-lg bg-emerald-50 border border-emerald-200/80 px-2.5 py-2 text-[12px] text-emerald-800">
+                      <span>
+                        Save <strong>{formatINR(prepaidAmt)}</strong> extra with online payment
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setPaymentMethod('Razorpay Online')}
+                        className="font-bold text-emerald-700 underline underline-offset-2 shrink-0 cursor-pointer"
+                      >
+                        Apply
+                      </button>
+                    </div>
+                  )
+                )}
                 <div className="flex justify-between">
                   <span className="text-neutral-600">Shipping</span>
                   <span className="font-bold text-emerald-700">FREE</span>
                 </div>
                 <div className="flex justify-between items-baseline pt-3 mt-2 border-t border-black/5 font-display font-black text-[19px] text-[#0C1B2E]">
                   <span>Total Payable</span>
-                  <span className="tabular-nums">{formatINR(subtotal)}</span>
+                  <span className="tabular-nums">{formatINR(payableTotal)}</span>
                 </div>
                 <p className="text-[11.5px] text-neutral-500">
                   Inclusive of all taxes
@@ -767,8 +908,8 @@ export default function CheckoutPage() {
                 {submitting
                   ? payStage || 'Processing...'
                   : paymentMethod === 'Razorpay Online'
-                    ? `Pay Securely · ${formatINR(subtotal)}`
-                    : `Place Order · ${formatINR(subtotal)}`}
+                    ? `Pay Securely · ${formatINR(payableTotal)}`
+                    : `Place Order · ${formatINR(payableTotal)}`}
               </button>
 
               <div className="mt-4 pt-4 border-t border-black/5 grid grid-cols-3 gap-2 text-center text-[11px] font-semibold text-neutral-600">
@@ -804,7 +945,7 @@ export default function CheckoutPage() {
                 </p>
               </div>
               <span className="bg-[#1D5CAD]/10 text-[#1D5CAD] font-bold text-[12px] px-2.5 py-1 rounded-full">
-                {formatINR(subtotal)}
+                {formatINR(payableTotal)}
               </span>
             </div>
 

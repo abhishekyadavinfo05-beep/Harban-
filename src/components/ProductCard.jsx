@@ -12,6 +12,7 @@ export default function ProductCard({ product }) {
     product.images && product.images.length ? product.images : [product.image]
   const [active, setActive] = useState(0)
   const [hovering, setHovering] = useState(false)
+  const [galleryLoaded, setGalleryLoaded] = useState(false)
 
   /* cycle the gallery slowly while the card is hovered */
   useEffect(() => {
@@ -29,12 +30,16 @@ export default function ProductCard({ product }) {
   }
 
   const openProduct = () => go(`product:${product.id}`)
+  const visibleGallery = galleryLoaded ? gallery : gallery.slice(0, 1)
 
   return (
     <div className="group w-full h-full bg-white rounded-2xl border border-black/5 overflow-hidden flex flex-col transition hover:shadow-[0_16px_40px_-20px_rgba(12,27,46,0.35)]">
       <button
         onClick={openProduct}
-        onMouseEnter={() => setHovering(true)}
+        onMouseEnter={() => {
+          setHovering(true)
+          if (!galleryLoaded && gallery.length > 1) setGalleryLoaded(true)
+        }}
         onMouseLeave={() => {
           setHovering(false)
           setActive(0)
@@ -42,11 +47,13 @@ export default function ProductCard({ product }) {
         className="relative block bg-[#EAEAEA] aspect-square overflow-hidden text-left w-full cursor-pointer"
         aria-label={`View ${product.name}`}
       >
-        {gallery.map((src, i) => (
+        {visibleGallery.map((src, i) => (
           <img
             key={src}
             src={src}
             alt={`${product.name} view ${i + 1}`}
+            loading="lazy"
+            decoding="async"
             referrerPolicy="no-referrer"
             className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-500 ${
               i === active ? 'opacity-100' : 'opacity-0'
@@ -65,7 +72,10 @@ export default function ProductCard({ product }) {
             {gallery.map((src, i) => (
               <span
                 key={src}
-                onMouseEnter={stop(() => setActive(i))}
+                onMouseEnter={stop(() => {
+                  if (!galleryLoaded) setGalleryLoaded(true)
+                  setActive(i)
+                })}
                 className={`h-[5px] rounded-full transition-all ${
                   i === active ? 'w-5 bg-[#1D5CAD]' : 'w-[5px] bg-white/70 shadow'
                 }`}

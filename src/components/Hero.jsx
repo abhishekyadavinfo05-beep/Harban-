@@ -122,6 +122,17 @@ export default function Hero() {
     return () => window.clearTimeout(timer)
   }, [index, isDragging])
 
+  useEffect(() => {
+    const nextSlide = HERO_SLIDES[(index + 1) % HERO_SLIDES.length]
+    if (!nextSlide?.image) return
+    const timer = window.setTimeout(() => {
+      const preload = new Image()
+      preload.decoding = 'async'
+      preload.src = nextSlide.image
+    }, 1200)
+    return () => window.clearTimeout(timer)
+  }, [index])
+
   const stepSlide = (delta) => {
     setDirection(delta > 0 ? 'next' : 'prev')
     setIndex((prev) => (prev + delta + HERO_SLIDES.length) % HERO_SLIDES.length)
@@ -302,6 +313,8 @@ export default function Hero() {
                     src={slide.image}
                     alt={slide.alt}
                     draggable={false}
+                    fetchPriority={index === 0 ? 'high' : 'auto'}
+                    decoding={index === 0 ? 'sync' : 'async'}
                     referrerPolicy="no-referrer"
                     className={`${trimmerAnimClass} ${slide.widthClass} w-auto object-contain select-none drop-shadow-[0_14px_20px_rgba(12,27,46,0.18)] transition-transform duration-300 ease-out group-hover:-translate-y-1`}
                   />

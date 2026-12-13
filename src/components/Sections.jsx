@@ -136,6 +136,8 @@ export function Banners() {
           <img
             src={b.image}
             alt={b.title}
+            loading="lazy"
+            decoding="async"
             className="card-img block w-full aspect-[16/10] sm:aspect-video object-cover"
           />
           <div
@@ -196,6 +198,8 @@ export function Story() {
           <img
             src="/images/banner-style.jpg"
             alt="HARBAN grooming"
+            loading="lazy"
+            decoding="async"
             className="block w-full aspect-video object-cover"
           />
           <div className="absolute inset-0 bg-gradient-to-t from-[#0C1B2E]/85 to-transparent" />
